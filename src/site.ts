@@ -5,8 +5,10 @@ import { siDiscord, siGithub, siRoblox, type SimpleIcon } from "simple-icons"
 
 export const SITE = {
   title: "Hive Builder",
+  /** The name link previews show above the title. */
+  siteName: "Bee Swarm Simulator",
   description:
-    "plan a bee swarm simulator hive: drag bees and whole combos in, see the stats and every bonus and malus add up.",
+    "Plan your Bee Swarm Simulator hive: drag in bees and combos, add beequips, amulets and gear, and watch every stat and combo bonus add up.",
   author: "PcoiDev",
   /** The portfolio this tool comes from. */
   url: "https://pcoi.dev",
