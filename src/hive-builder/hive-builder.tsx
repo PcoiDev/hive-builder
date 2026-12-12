@@ -43,6 +43,8 @@ import { COMBOS } from "./combos"
 import { cleanAccount, emptyAccount, equippedProblem, overLimit } from "./equip"
 import { exportHive, importHive } from "./exchange"
 import { GroupPanel } from "./group-panel"
+import { PresetsPanel } from "./presets-panel"
+import type { Preset } from "./presets"
 import { BeeHex, FaceFilters } from "./hex"
 import {
   applyCombo,
@@ -283,7 +285,9 @@ function Builder() {
   const [armed, setArmed] = React.useState<Armed | null>(null)
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null)
   const [highlight, setHighlight] = React.useState<number[] | null>(null)
-  const [leftTab, setLeftTab] = React.useState<"bees" | "combos">("bees")
+  const [leftTab, setLeftTab] = React.useState<"bees" | "combos" | "presets">(
+    "bees"
+  )
   const [rightTab, setRightTab] = React.useState<
     "bee" | "stats" | "account" | "optimize"
   >("stats")
@@ -824,6 +828,12 @@ function Builder() {
       `Read ${count} bee${count === 1 ? "" : "s"} from the screenshot. Ctrl + Z undoes it.`
     )
   }
+  const loadPreset = (preset: Preset) => {
+    commit(() => preset.hive.map((bee) => (bee ? { ...bee } : null)))
+    setSize(preset.size)
+    select(null)
+    setNotice(`Loaded ${preset.name} by ${preset.author}. Ctrl + Z undoes it.`)
+  }
   const changeSize = (next: number) => {
     setSize(clampSize(next))
     deselect((slot) => slot >= next)
@@ -838,7 +848,7 @@ function Builder() {
       variants={container}
       className="mt-8 flex flex-col gap-4"
     >
-      <div className="grid items-start gap-4 lg:grid-cols-[19rem_minmax(0,22rem)_minmax(0,1fr)]">
+      <div className="grid items-start gap-4 lg:grid-cols-[20rem_minmax(0,24rem)_minmax(0,1fr)]">
         {/* Bees and combos to place */}
         <motion.div variants={item} className="flex flex-col gap-4">
           <div className="flex flex-col rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
@@ -857,6 +867,7 @@ function Builder() {
                     </span>
                   )}
                 </TabsTrigger>
+                <TabsTrigger value="presets">Presets</TabsTrigger>
               </TabsList>
               <TabsContent value="bees">
                 <BeePalette
@@ -880,6 +891,9 @@ function Builder() {
                   onHighlight={onHighlightCombo}
                   onComplete={completeNear}
                 />
+              </TabsContent>
+              <TabsContent value="presets">
+                <PresetsPanel onLoad={loadPreset} />
               </TabsContent>
             </Tabs>
           </div>
@@ -1083,7 +1097,7 @@ function Builder() {
                 onSlotClick={onSlotClick}
                 onHover={onHover}
                 className={cn(
-                  "mx-auto max-w-[20rem]",
+                  "mx-auto max-w-[21rem]",
                   optimized && "pointer-events-none"
                 )}
               />

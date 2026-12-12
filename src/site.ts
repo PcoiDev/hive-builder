@@ -4,7 +4,7 @@
 import { siDiscord, siGithub, siRoblox, type SimpleIcon } from "simple-icons"
 
 export const SITE = {
-  title: "Hive Builder",
+  title: "BSS Hive Builder",
   /** The name link previews show above the title. */
   siteName: "Bee Swarm Simulator",
   description:
