@@ -12,6 +12,8 @@ export const SITE = {
   author: "PcoiDev",
   /** The portfolio this tool comes from. */
   url: "https://pcoi.dev",
+  /** Where the code lives. */
+  repo: "https://github.com/PcoiDev/hive-builder",
 }
 
 export interface SocialLink {

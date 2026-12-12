@@ -142,6 +142,11 @@ function BeePalette({
       (!rarity || bee.rarity === rarity) &&
       bee.id.toLowerCase().includes(needle)
   )
+  // The list runs rarity by rarity, each under its own separator.
+  const groups = RARITIES.flatMap((option) => {
+    const bees = shown.filter((bee) => bee.rarity === option)
+    return bees.length ? [{ rarity: option, bees }] : []
+  })
 
   return (
     <div className="flex flex-col gap-3">
@@ -207,20 +212,43 @@ function BeePalette({
       <p className="text-xs text-pretty text-muted-foreground">
         Drag a bee in, or tap it then a slot. Green: in your hive.
       </p>
-      <ul className="-mx-1 grid grid-cols-4 gap-1 overflow-y-auto px-1 py-1 lg:max-h-[30rem]">
-        {shown.map((bee) => (
-          <BeeTile
-            key={bee.id}
-            id={bee.id}
-            rarity={bee.rarity}
-            gifted={defaults.gifted}
-            count={inHive.get(bee.id)?.count ?? 0}
-            giftedInHive={inHive.get(bee.id)?.gifted ?? false}
-            armed={armed === bee.id}
-            onPointerDown={onPointerDown}
-            onArm={onArm}
-          />
+      <ul className="-mx-1 grid grid-cols-4 gap-1 overflow-y-auto px-1 py-1 lg:max-h-[30rem] @sm:grid-cols-5">
+        {groups.map((group) => (
+          <React.Fragment key={group.rarity}>
+            <li
+              role="presentation"
+              className="sticky top-0 z-10 col-span-full flex items-center gap-2 bg-card pt-2 pb-1 text-xs font-medium text-muted-foreground first:pt-0"
+            >
+              <span
+                className="size-1.5 rounded-full"
+                style={{ background: RARITY_COLORS[group.rarity] }}
+              />
+              {group.rarity}
+              <span className="tabular-nums opacity-60">
+                {group.bees.length}
+              </span>
+              <span className="h-px flex-1 bg-border/70" />
+            </li>
+            {group.bees.map((bee) => (
+              <BeeTile
+                key={bee.id}
+                id={bee.id}
+                rarity={bee.rarity}
+                gifted={defaults.gifted}
+                count={inHive.get(bee.id)?.count ?? 0}
+                giftedInHive={inHive.get(bee.id)?.gifted ?? false}
+                armed={armed === bee.id}
+                onPointerDown={onPointerDown}
+                onArm={onArm}
+              />
+            ))}
+          </React.Fragment>
         ))}
+        {groups.length === 0 && (
+          <li className="col-span-full py-4 text-center text-sm text-muted-foreground">
+            No bee matches.
+          </li>
+        )}
       </ul>
     </div>
   )
