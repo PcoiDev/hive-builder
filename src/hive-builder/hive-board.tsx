@@ -1,0 +1,373 @@
+// The hive as one SVG: its open slots, the bees on them, an outline around
+// each combo they complete, and what a drag would drop where. Slots past the
+// hive's size are drawn locked and take no drops.
+//
+// Kept cheap to redraw: the pointer handlers sit on the SVG and find the slot
+// from `data-slot`, so each slot is a memoized component with no callbacks,
+// and a drag crossing the hive only redraws the slots whose ghost changed.
+
+import * as React from "react"
+
+import { cn } from "@/lib/utils"
+
+import { clusterOutline, hexPoints } from "./draw"
+import { BeeHex } from "./hex"
+import {
+  cellCenter,
+  cellOf,
+  COLS,
+  SLOT_COUNT,
+  TOP_UP,
+  upOf,
+  type ActiveCombo,
+} from "./hive"
+import type { Combo, Hive, HiveBee } from "./types"
+
+const R = 30
+const APOTHEM = (R * Math.sqrt(3)) / 2
+const PAD = 8
+const WIDTH = (COLS - 1) * 1.5 * R + 2 * R + PAD * 2
+const HEIGHT = (TOP_UP - upOf(1, 1)) * APOTHEM + 2 * APOTHEM + PAD * 2
+
+const CENTERS = Array.from({ length: SLOT_COUNT }, (_, slot) => {
+  const { c, r } = cellOf(slot)
+  const { x, y } = cellCenter(c, r)
+  return { c, up: upOf(c, r), x: x * R + R + PAD, y: y * R + APOTHEM + PAD }
+})
+const CELL_POINTS = CENTERS.map((cell) => hexPoints(cell.x, cell.y, R * 0.96))
+const RING_POINTS = CENTERS.map((cell) => hexPoints(cell.x, cell.y, R * 1.02))
+
+/** What a drag would do, drawn over the hive. */
+export type Preview =
+  | { kind: "bee"; slot: number; bee: HiveBee }
+  | {
+      kind: "combo"
+      combo: Combo
+      /** Per combo cell; null where it falls off the hive. */
+      slots: (number | null)[]
+      bees: HiveBee[]
+    }
+
+const Slot = React.memo(function Slot({
+  slot,
+  bee,
+  ghost,
+  invalid,
+  dim,
+  clickable,
+}: {
+  slot: number
+  bee: HiveBee | null
+  ghost: HiveBee | undefined
+  invalid: boolean
+  dim: boolean
+  clickable: boolean
+}) {
+  const cell = CENTERS[slot]
+  const shown = ghost && !invalid ? ghost : ghost ? null : bee
+  return (
+    <g
+      data-slot={slot}
+      role="gridcell"
+      aria-label={
+        bee
+          ? `Slot ${slot + 1}: ${bee.gifted ? "gifted " : ""}${bee.bee} Bee, level ${bee.level}`
+          : `Slot ${slot + 1}: empty`
+      }
+      className={cn(
+        "transition-opacity duration-200",
+        clickable && "cursor-pointer",
+        dim && "opacity-30"
+      )}
+    >
+      <polygon
+        points={CELL_POINTS[slot]}
+        className={
+          invalid
+            ? "fill-rose-500/25 stroke-rose-400/70"
+            : "fill-amber-300/[0.06] stroke-amber-200/15 hover:fill-amber-300/[0.12]"
+        }
+        strokeWidth={1.25}
+      />
+      {shown && (
+        <BeeHex
+          bee={shown.bee}
+          cx={cell.x}
+          cy={cell.y}
+          r={R}
+          gifted={shown.gifted}
+          level={shown.level}
+          mutation={shown.mutation?.id}
+          opacity={ghost ? 0.75 : undefined}
+          layer="base"
+        />
+      )}
+    </g>
+  )
+})
+
+/** A slot's badges (star, level, mutation, beequip), drawn above the cells. */
+const SlotBadges = React.memo(function SlotBadges({
+  slot,
+  bee,
+  ghost,
+  invalid,
+  dim,
+  beequipBad,
+}: {
+  slot: number
+  bee: HiveBee | null
+  ghost: HiveBee | undefined
+  invalid: boolean
+  dim: boolean
+  beequipBad: boolean
+}) {
+  const cell = CENTERS[slot]
+  const shown = ghost && !invalid ? ghost : ghost ? null : bee
+  if (!shown) return null
+  return (
+    <g className={cn("transition-opacity duration-200", dim && "opacity-30")}>
+      <BeeHex
+        bee={shown.bee}
+        cx={cell.x}
+        cy={cell.y}
+        r={R}
+        gifted={shown.gifted}
+        level={shown.level}
+        mutation={shown.mutation?.id}
+        beequip={shown.beequip?.id}
+        beequipBad={!ghost && beequipBad}
+        showLevel
+        opacity={ghost ? 0.75 : undefined}
+        layer="badges"
+      />
+    </g>
+  )
+})
+
+/** The locked slots: drawn once per size change, never interactive. */
+const Locked = React.memo(function Locked({ size }: { size: number }) {
+  return (
+    <g pointerEvents="none" aria-hidden>
+      {CENTERS.slice(size).map((_, index) => (
+        <polygon
+          key={size + index}
+          points={CELL_POINTS[size + index]}
+          className="fill-none stroke-foreground/10"
+          strokeWidth={1}
+          strokeDasharray="3 4"
+        />
+      ))}
+    </g>
+  )
+})
+
+function slotFromEvent(event: React.SyntheticEvent) {
+  const element = (event.target as Element).closest("[data-slot]")
+  if (!element) return null
+  return Number((element as SVGElement).dataset.slot)
+}
+
+export interface HiveBoardProps {
+  hive: Hive
+  /** Open slots, from the bottom row up. */
+  size: number
+  active: ActiveCombo[]
+  /** The selected slots, the last one picked last. */
+  selection: readonly number[]
+  /** Slots to bring forward, the rest dim (a combo being pointed at). */
+  highlight: number[] | null
+  preview: Preview | null
+  /** A bee or combo is picked and waits for a slot. */
+  armed: boolean
+  /** Slots whose beequip doesn't count. */
+  beequipIssues: ReadonlySet<number>
+  onSlotPointerDown: (event: React.PointerEvent, slot: number) => void
+  onSlotContextMenu: (event: React.MouseEvent, slot: number) => void
+  onSlotClick: (event: React.MouseEvent, slot: number) => void
+  onHover: (slot: number | null) => void
+  className?: string
+}
+
+function HiveBoard({
+  hive,
+  size,
+  active,
+  selection,
+  highlight,
+  preview,
+  armed,
+  beequipIssues,
+  onSlotPointerDown,
+  onSlotContextMenu,
+  onSlotClick,
+  onHover,
+  className,
+}: HiveBoardProps) {
+  const lit = React.useMemo(
+    () => (highlight ? new Set(highlight) : null),
+    [highlight]
+  )
+
+  // One outline per combo spot; the same spot found twice draws once.
+  const outlines = React.useMemo(() => {
+    const seen = new Set<string>()
+    return active.flatMap((entry) => {
+      const key = `${entry.combo.id}:${[...entry.slots].sort((a, b) => a - b).join(",")}`
+      if (seen.has(key)) return []
+      seen.add(key)
+      return [
+        {
+          key,
+          color: entry.combo.color,
+          lines: clusterOutline(
+            entry.slots.map((slot) => CENTERS[slot]),
+            R
+          ),
+        },
+      ]
+    })
+  }, [active])
+
+  const { ghosts, valid, previewOutline } = React.useMemo(() => {
+    const ghosts = new Map<number, HiveBee>()
+    if (!preview) return { ghosts, valid: true, previewOutline: null }
+    if (preview.kind === "bee") {
+      ghosts.set(preview.slot, preview.bee)
+      return { ghosts, valid: true, previewOutline: null }
+    }
+    const valid = preview.slots.every((slot) => slot !== null)
+    preview.slots.forEach((slot, index) => {
+      if (slot !== null) ghosts.set(slot, preview.bees[index])
+    })
+    return {
+      ghosts,
+      valid,
+      previewOutline: valid
+        ? clusterOutline(
+            (preview.slots as number[]).map((slot) => CENTERS[slot]),
+            R
+          )
+        : null,
+    }
+  }, [preview])
+
+  return (
+    <svg
+      viewBox={`0 0 ${WIDTH.toFixed(1)} ${HEIGHT.toFixed(1)}`}
+      className={cn("block w-full touch-none select-none", className)}
+      role="grid"
+      aria-label="Hive"
+      onPointerDown={(event) => {
+        const slot = slotFromEvent(event)
+        if (slot !== null) onSlotPointerDown(event, slot)
+      }}
+      onClick={(event) => {
+        const slot = slotFromEvent(event)
+        if (slot !== null) onSlotClick(event, slot)
+      }}
+      onContextMenu={(event) => {
+        const slot = slotFromEvent(event)
+        if (slot === null) return
+        event.preventDefault()
+        onSlotContextMenu(event, slot)
+      }}
+      onPointerOver={(event) => onHover(slotFromEvent(event))}
+      onPointerLeave={() => onHover(null)}
+    >
+      <Locked size={size} />
+      {CENTERS.slice(0, size).map((_, slot) => (
+        <Slot
+          key={slot}
+          slot={slot}
+          bee={hive[slot]}
+          ghost={ghosts.get(slot)}
+          invalid={!valid && ghosts.has(slot)}
+          dim={lit !== null && !lit.has(slot)}
+          clickable={armed || hive[slot] !== null}
+        />
+      ))}
+
+      {/* Combo outlines: a dark band under the combo's color, so a white
+          combo still reads on a white bee. */}
+      <g pointerEvents="none">
+        {outlines.map((outline) => (
+          <g key={outline.key}>
+            {outline.lines.map((line, index) => (
+              <line
+                key={index}
+                {...line}
+                stroke="#18181b"
+                strokeWidth={6}
+                strokeLinecap="round"
+              />
+            ))}
+            {outline.lines.map((line, index) => (
+              <line
+                key={`c${index}`}
+                {...line}
+                stroke={outline.color}
+                strokeWidth={3.5}
+                strokeLinecap="round"
+              />
+            ))}
+          </g>
+        ))}
+        {CENTERS.slice(0, size).map((_, slot) => (
+          <SlotBadges
+            key={slot}
+            slot={slot}
+            bee={hive[slot]}
+            ghost={ghosts.get(slot)}
+            invalid={!valid && ghosts.has(slot)}
+            dim={lit !== null && !lit.has(slot)}
+            beequipBad={beequipIssues.has(slot)}
+          />
+        ))}
+        {previewOutline &&
+          preview?.kind === "combo" &&
+          previewOutline.map((line, index) => (
+            <line
+              key={index}
+              {...line}
+              stroke={preview.combo.color}
+              strokeWidth={3}
+              strokeDasharray="6 5"
+              strokeLinecap="round"
+            />
+          ))}
+        {/* Selection: a white ring on a dark band, so it reads over any
+            combo outline; with several bees selected each also gets a
+            light veil. */}
+        {selection.map((slot) =>
+          slot < size ? (
+            <g key={slot} data-screenshot-skip>
+              {selection.length > 1 && (
+                <polygon
+                  points={CELL_POINTS[slot]}
+                  fill="rgba(250,250,250,0.28)"
+                />
+              )}
+              <polygon
+                points={RING_POINTS[slot]}
+                fill="none"
+                stroke="#18181b"
+                strokeWidth={6}
+                strokeLinejoin="round"
+              />
+              <polygon
+                points={RING_POINTS[slot]}
+                fill="none"
+                stroke="#fafafa"
+                strokeWidth={3}
+                strokeLinejoin="round"
+              />
+            </g>
+          ) : null
+        )}
+      </g>
+    </svg>
+  )
+}
+
+export default React.memo(HiveBoard)

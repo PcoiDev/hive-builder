@@ -1,0 +1,65 @@
+---
+// The page shell: meta tags, and the portfolio's moving background behind
+// everything.
+import "@/styles/globals.css"
+
+import Noctylis from "@/components/noctylis"
+import { SITE } from "@/site"
+
+export interface Props {
+  title: string
+  description: string
+}
+
+const { title, description } = Astro.props
+const pageUrl = Astro.url.href
+
+const ogImageUrl = `https://ectopcoi-components.vercel.app/api/og-image?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`
+---
+
+<html lang="en" class="dark scroll-smooth scheme-dark">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" type="image/png" href="/favicon.ico" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="generator" content={Astro.generator} />
+
+    <title>{title}</title>
+    <meta name="title" content={title} />
+    <meta name="description" content={description} />
+    <meta name="author" content={SITE.author} />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={pageUrl} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:site_name" content={SITE.title} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImageUrl} />
+
+    <meta name="theme-color" content="#ebeeec" />
+    <link rel="canonical" href={pageUrl} />
+  </head>
+
+  <body>
+    <Noctylis
+      height="100%"
+      colors={["#000000", "#0f0f0f", "#525667"]}
+      speed={0.1}
+      grain={0}
+      className="pointer-events-none fixed inset-0 -z-10"
+      client:load
+    />
+
+    <slot />
+  </body>
+</html>
