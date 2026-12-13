@@ -156,7 +156,7 @@ export function formatStatValue(stat: BeequipStat | AmuletStat, value: number) {
 /** "+25 Convert Amount", "x1.2 Red Pollen", "Inferno". */
 export function formatStat(stat: BeequipStat | AmuletStat, value: number) {
   const unit = statUnit(stat)
-  if (unit === "unlock") return `Learns ${stat.stat}`
+  if (unit === "unlock") return `Learns ${statLabel(stat)}`
   return `${formatStatValue(stat, value)} ${statLabel(stat)}`
 }
 

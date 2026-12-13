@@ -19,6 +19,8 @@ import { cn } from "@/lib/utils"
 
 import { TONE_CLASS } from "./draw"
 import { ACCESSORIES } from "./accessories"
+import { AmuletScanDialog } from "./amulet-scan-dialog"
+import type { AmuletReading } from "./amulet-scan"
 import {
   ACCESSORY_BY_ID,
   ACCESSORY_SLOTS,
@@ -218,12 +220,15 @@ function AmuletDialog({
   group,
   options,
   worn,
+  scanned,
   onChange,
   onClose,
 }: {
   group: string
   options: Amulet[]
   worn: AccountAmulet | undefined
+  /** What a screenshot just read into it, to have it checked. */
+  scanned?: AmuletReading
   onChange: (worn: AccountAmulet | undefined) => void
   onClose: () => void
 }) {
@@ -234,9 +239,15 @@ function AmuletDialog({
         <DialogHeader>
           <DialogTitle>{group} Amulet</DialogTitle>
           <DialogDescription>
-            Pick its tier, then tick the stats yours has and set what each
-            rolled.
+            {scanned
+              ? `Read ${scanned.found} ${scanned.found === 1 ? "line" : "lines"} from your screenshot. Check them against the game and fix what's off.`
+              : "Pick its tier, then tick the stats yours has and set what each rolled."}
           </DialogDescription>
+          {scanned && scanned.missed.length > 0 && (
+            <p className="text-xs text-pretty text-amber-500">
+              Not matched, set by hand: {scanned.missed.join(" · ")}
+            </p>
+          )}
         </DialogHeader>
         <div
           className="flex flex-wrap gap-1.5"
@@ -425,6 +436,9 @@ export const AccountPanel = React.memo(function AccountPanel({
   /** The amulet kind whose dialog is open. */
   const [editing, setEditing] = React.useState<string | null>(null)
   const editingGroup = AMULET_GROUPS.find((entry) => entry.group === editing)
+  const [scanning, setScanning] = React.useState(false)
+  /** The last screenshot read, shown in its amulet's dialog. */
+  const [scanned, setScanned] = React.useState<AmuletReading | null>(null)
   /** The accessory slot whose dialog is open. */
   const [editingSlot, setEditingSlot] = React.useState<AccessorySlot | null>(
     null
@@ -551,7 +565,12 @@ export const AccountPanel = React.memo(function AccountPanel({
       </section>
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">Amulets</h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-medium text-muted-foreground">Amulets</h3>
+          <Button variant="outline" size="xs" onClick={() => setScanning(true)}>
+            Read a screenshot
+          </Button>
+        </div>
         <ul className="grid gap-1.5 @md:grid-cols-2">
           {AMULET_GROUPS.map(({ group }) => {
             const worn = account.amulets[group]
@@ -606,7 +625,7 @@ export const AccountPanel = React.memo(function AccountPanel({
         <p className="text-xs text-pretty text-muted-foreground">
           An amulet comes with a few sure stats and picks the rest from pools.
           Open one to pick its tier, tick the stats yours has and set what it
-          rolled.
+          rolled, or read it from a screenshot of its tooltip.
         </p>
       </section>
 
@@ -616,13 +635,36 @@ export const AccountPanel = React.memo(function AccountPanel({
           group={editingGroup.group}
           options={editingGroup.amulets}
           worn={account.amulets[editingGroup.group]}
+          scanned={
+            scanned?.amulet.group === editingGroup.group ? scanned : undefined
+          }
           onChange={(worn) => {
             const amulets = { ...account.amulets }
             if (worn) amulets[editingGroup.group] = worn
             else delete amulets[editingGroup.group]
             onChange({ ...account, amulets })
           }}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            setEditing(null)
+            setScanned(null)
+          }}
+        />
+      )}
+      {scanning && (
+        <AmuletScanDialog
+          onRead={(reading) => {
+            onChange({
+              ...account,
+              amulets: {
+                ...account.amulets,
+                [reading.amulet.group]: reading.worn,
+              },
+            })
+            setScanning(false)
+            setScanned(reading)
+            setEditing(reading.amulet.group)
+          }}
+          onClose={() => setScanning(false)}
         />
       )}
       {editingAccessory && (
