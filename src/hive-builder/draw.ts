@@ -22,9 +22,23 @@ export const FACE_TINTS: Record<Bee["faceTint"], string | null> = {
   light: null,
 }
 
+const faceFile = (bee: string) =>
+  `${bee.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webp`
+
 /** A bee's face decal, copied from Roblox into public/. */
-export const faceUrl = (bee: string) =>
-  `/hive-builder/faces/${bee.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.webp`
+export const faceUrl = (bee: string) => `/hive-builder/faces/${faceFile(bee)}`
+
+/**
+ * The pixels scripts/pad-faces.mjs adds around each decal (128px) for the
+ * faces the hive draws: their edges carried outward, so a stripe that runs
+ * to the decal's edge reaches the hexagon's rim.
+ */
+export const FACE_PAD = 36
+export const FACE_SIZE = 128
+
+/** The face as the hive draws it: the decal with its edges carried out. */
+export const wideFaceUrl = (bee: string) =>
+  `/hive-builder/faces-wide/${faceFile(bee)}`
 
 export const MUTATION_COLORS: Record<string, string> = {
   "Convert Rate": "#feca41",

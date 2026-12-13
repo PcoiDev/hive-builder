@@ -6,13 +6,15 @@
 import * as React from "react"
 
 import {
+  FACE_PAD,
+  FACE_SIZE,
   FACE_TINTS,
-  faceUrl,
   hexPoints,
   MUTATION_COLORS,
   radiationPath,
   RARITY_COLORS,
   starPoints,
+  wideFaceUrl,
 } from "./draw"
 import { BEEQUIP_BY_ID } from "./equip"
 import { BEE_BY_ID, MUTATION_BY_ID } from "./hive"
@@ -21,7 +23,32 @@ import { BEE_BY_ID, MUTATION_BY_ID } from "./hive"
 // Faces. The face images are white-on-transparent decals, copied from Roblox
 // into /hive-builder/faces; the SVG filters below recolor them (a filter
 // keeps working when the hive is drawn into a screenshot, a CSS mask
-// wouldn't).
+// wouldn't). The hive draws the padded copies (see scripts/pad-faces.mjs),
+// clipped to the colored hexagon, so what runs to a decal's edge reaches the
+// hexagon's rim and nothing spills onto the gifted ring or the next cell.
+
+/** The decal's side, as a share of the cell's circumradius. */
+const FACE_SCALE = 1.15
+/** The face sits this far above the cell's center, same unit. */
+const FACE_LIFT = 0.04
+/** The padded image's side, same unit. */
+const WIDE_SCALE = (FACE_SCALE * (FACE_SIZE + 2 * FACE_PAD)) / FACE_SIZE
+/** The colored hexagon's circumradius, same unit, without and with the gifted ring. */
+const INNER = { plain: 0.86, gifted: 0.8 }
+
+/**
+ * The colored hexagon in the padded image's own box (0 to 1), which works
+ * for every cell size: one clip path per ring for the whole page.
+ */
+function faceClipPoints(inner: number) {
+  const cx = 0.5
+  const cy = 0.5 + FACE_LIFT / WIDE_SCALE
+  const radius = inner / WIDE_SCALE
+  return Array.from({ length: 6 }, (_, i) => {
+    const a = (Math.PI / 3) * i
+    return `${(cx + radius * Math.cos(a)).toFixed(4)},${(cy + radius * Math.sin(a)).toFixed(4)}`
+  }).join(" ")
+}
 
 /** The tint filters and the star's gradient, once for every SVG on the page. */
 export function FaceFilters() {
@@ -39,6 +66,15 @@ export function FaceFilters() {
           <stop offset="0.45" stopColor="#ffd509" />
           <stop offset="1" stopColor="#f59e0b" />
         </linearGradient>
+        {(["plain", "gifted"] as const).map((ring) => (
+          <clipPath
+            key={ring}
+            id={`bee-face-clip-${ring}`}
+            clipPathUnits="objectBoundingBox"
+          >
+            <polygon points={faceClipPoints(INNER[ring])} />
+          </clipPath>
+        ))}
         {Object.entries(FACE_TINTS).map(([tint, color]) =>
           color ? (
             <filter
@@ -102,7 +138,7 @@ export const BeeHex = React.memo(function BeeHex({
   const tint = FACE_TINTS[info.faceTint]
   const group = mutation ? MUTATION_BY_ID[mutation]?.group : mutationGroup
   const mutationColor = group ? MUTATION_COLORS[group] : undefined
-  const size = r * 1.15
+  const size = r * WIDE_SCALE
 
   // Badges sit inside the hexagon: the star and the beequip in the top
   // corners, the mutation on the left, the level at the bottom.
@@ -113,16 +149,17 @@ export const BeeHex = React.memo(function BeeHex({
         fill={gifted ? "#ffd509" : "#3f3f46"}
       />
       <polygon
-        points={hexPoints(cx, cy, r * (gifted ? 0.8 : 0.86))}
+        points={hexPoints(cx, cy, r * (gifted ? INNER.gifted : INNER.plain))}
         fill={RARITY_COLORS[info.rarity]}
       />
       <image
-        href={faceUrl(bee)}
+        href={wideFaceUrl(bee)}
         x={cx - size / 2}
-        y={cy - size / 2 - r * 0.04}
+        y={cy - size / 2 - r * FACE_LIFT}
         width={size}
         height={size}
         filter={tint ? `url(#bee-face-${info.faceTint})` : undefined}
+        clipPath={`url(#bee-face-clip-${gifted ? "gifted" : "plain"})`}
         preserveAspectRatio="xMidYMid meet"
       />
     </>

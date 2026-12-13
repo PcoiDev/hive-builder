@@ -35,7 +35,11 @@ Then open http://localhost:4321. `npm run build` writes a static site to
 
 - `src/hive-builder/`: the builder (hive, combos, stats, optimizer, screenshot reader)
 - `src/components/`: the UI pieces, the footer and the background
-- `public/hive-builder/faces/`: the bee faces
+- `public/hive-builder/faces/`: the bee faces, as copied from the game (the
+  screenshot reader matches against them)
+- `public/hive-builder/faces-wide/`: the same faces with their edges carried
+  outward, the ones the hive draws; `node scripts/pad-faces.mjs` rebuilds
+  them after a face is added or changed
 
 ## Adding a preset
 
