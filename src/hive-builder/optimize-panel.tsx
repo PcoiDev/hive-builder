@@ -5,7 +5,7 @@
 // The run and its settings live in `useOptimizer` (use-optimizer.ts), held
 // by the builder, so switching tabs neither stops a run nor resets them.
 
-import { Lock, Shuffle, Sparkles, Square, Wand2, X } from "lucide-react"
+import { Lock, X } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
@@ -195,41 +195,12 @@ function AvoidPicker({
   )
 }
 
-function Choice({
-  active,
-  icon: Icon,
-  title,
-  children,
-  onClick,
-}: {
-  active: boolean
-  icon: React.ComponentType<{ className?: string }>
-  title: string
-  children: React.ReactNode
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "flex flex-col gap-1 rounded-xl border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        active
-          ? "border-foreground/40 bg-foreground/[0.06]"
-          : "border-border/60 hover:bg-foreground/[0.03]"
-      )}
-    >
-      <span className="flex items-center gap-1.5 text-sm font-medium">
-        <Icon className="size-4 opacity-70" />
-        {title}
-      </span>
-      <span className="text-xs text-pretty text-muted-foreground">
-        {children}
-      </span>
-    </button>
-  )
-}
+/** The three ways the optimizer may change the hive, and what each does. */
+const MODES: { id: Mode; label: string; hint: string }[] = [
+  { id: "arrange", label: "Rearrange", hint: "Moves your bees, adds none." },
+  { id: "build", label: "Add bees", hint: "Places the bees combos need." },
+  { id: "trim", label: "Remove dups", hint: "Same combos, fewer bees." },
+]
 
 function ComboChips({
   combos,
@@ -307,23 +278,28 @@ export function OptimizePanel({
   return (
     <div className="flex flex-col gap-5">
       <Section title="What it may change">
-        <div className="grid gap-2 @md:grid-cols-2">
-          <Choice
-            active={settings.mode === "arrange"}
-            icon={Shuffle}
-            title="Rearrange my bees"
-            onClick={() => set({ mode: "arrange" })}
-          >
-            Moves your bees around, adds none.
-          </Choice>
-          <Choice
-            active={settings.mode === "build"}
-            icon={Sparkles}
-            title="Add combo bees"
-            onClick={() => set({ mode: "build" })}
-          >
-            Places the bees combos need.
-          </Choice>
+        {/* The three cards side by side, sharing the panel's width. */}
+        <div className="grid grid-cols-3 gap-1.5" role="radiogroup">
+          {MODES.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="radio"
+              aria-checked={settings.mode === entry.id}
+              onClick={() => set({ mode: entry.id })}
+              className={cn(
+                "flex flex-col gap-0.5 rounded-xl border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                settings.mode === entry.id
+                  ? "border-foreground/40 bg-foreground/[0.06]"
+                  : "border-border/60 hover:bg-foreground/[0.03]"
+              )}
+            >
+              <span className="text-sm font-medium">{entry.label}</span>
+              <span className="text-xs text-pretty text-muted-foreground">
+                {entry.hint}
+              </span>
+            </button>
+          ))}
         </div>
         <dl className="flex flex-col divide-y divide-border/60 text-sm">
           {settings.mode === "build" && (
@@ -413,57 +389,64 @@ export function OptimizePanel({
         </dl>
       </Section>
 
-      <Section title="Aim for">
-        <div className="flex flex-wrap gap-1.5">
-          {GOALS.map((entry) => (
-            <Button
-              key={entry.id}
-              size="sm"
-              variant={settings.goal === entry.id ? "default" : "outline"}
-              aria-pressed={settings.goal === entry.id}
-              onClick={() => set({ goal: entry.id })}
-            >
-              {entry.label}
-            </Button>
-          ))}
-        </div>
-        {settings.goal === "combos" && (
-          <HuePicker hues={settings.hues} onChange={(hues) => set({ hues })} />
-        )}
-        <p className="text-xs text-muted-foreground">
-          {goal.hint}
-          {settings.goal === "combos"
-            ? " A combo whose malus cuts a pollen color your hive relies on (Getting Revenge: -30% Blue Pollen) counts against it."
-            : " Effects without a number (lobs, marks…) don't count."}
-        </p>
-      </Section>
+      {settings.mode !== "trim" && (
+        <>
+          <Section title="Aim for">
+            <div className="flex flex-wrap gap-1.5">
+              {GOALS.map((entry) => (
+                <Button
+                  key={entry.id}
+                  size="sm"
+                  variant={settings.goal === entry.id ? "default" : "outline"}
+                  aria-pressed={settings.goal === entry.id}
+                  onClick={() => set({ goal: entry.id })}
+                >
+                  {entry.label}
+                </Button>
+              ))}
+            </div>
+            {settings.goal === "combos" && (
+              <HuePicker
+                hues={settings.hues}
+                onChange={(hues) => set({ hues })}
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              {goal.hint}
+              {settings.goal === "combos"
+                ? " A combo whose malus cuts a pollen color your hive relies on (Getting Revenge: -30% Blue Pollen) counts against it."
+                : " Effects without a number (lobs, marks…) don't count."}
+            </p>
+          </Section>
 
-      <AvoidPicker
-        avoid={settings.avoid}
-        onChange={(avoid) => set({ avoid })}
-      />
+          <AvoidPicker
+            avoid={settings.avoid}
+            onChange={(avoid) => set({ avoid })}
+          />
+        </>
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           {running ? (
             <Button variant="outline" className="flex-1" onClick={onStop}>
-              <Square />
               Stop
             </Button>
           ) : (
             <Button className="flex-1" onClick={onRun} disabled={cantArrange}>
-              <Wand2 />
-              Optimize
+              {settings.mode === "trim" ? "Remove dups" : "Optimize"}
             </Button>
           )}
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            Deep search
-            <Switch
-              size="sm"
-              checked={settings.thorough}
-              onCheckedChange={(thorough) => set({ thorough })}
-            />
-          </label>
+          {settings.mode !== "trim" && (
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              Deep search
+              <Switch
+                size="sm"
+                checked={settings.thorough}
+                onCheckedChange={(thorough) => set({ thorough })}
+              />
+            </label>
+          )}
         </div>
         {cantArrange && (
           <p className="text-xs text-muted-foreground">
@@ -529,13 +512,23 @@ function NoRoom({ onFix }: { onFix: () => void }) {
 /** How much a proposal changes: "6 bees moved", "3 slots changed". */
 function changeText(result: OptimizeResult, mode: Mode) {
   const n = result.changed.length
+  if (mode === "trim") {
+    const off = `${result.freed} bee${result.freed === 1 ? "" : "s"} taken off`
+    const moved = n - result.freed
+    return moved > 0 ? `${off} · ${n} slots change` : off
+  }
   return mode === "arrange"
     ? `${n} bee${n === 1 ? "" : "s"} moved`
     : `${n} slot${n === 1 ? "" : "s"} changed`
 }
 
+/** "4 slots freed, same combos", for Remove duplicates. */
+const freedText = (result: OptimizeResult) =>
+  `${result.freed} slot${result.freed === 1 ? "" : "s"} freed, same combos`
+
 /** What a proposal gains: "+3 combos", "Pollen /s +8.4%". */
 function gainText(result: OptimizeResult, goal: Goal) {
+  if (result.freed > 0) return freedText(result)
   if (goal === "combos") {
     const gained = result.after.aimed - result.before.aimed
     const dropped = result.before.unwanted - result.after.unwanted
@@ -587,16 +580,22 @@ function Results({
     if (outcome.noRoom) return <NoRoom onFix={onAllowReplace} />
     return (
       <div className="flex flex-col gap-1 rounded-xl border border-border/60 px-3 py-3 text-sm text-pretty">
-        <span className="font-medium">Nothing better found</span>
+        <span className="font-medium">
+          {settings.mode === "trim" ? "No duplicates" : "Nothing better found"}
+        </span>
         <span className="text-xs text-muted-foreground">
-          {settings.mode === "arrange"
-            ? "Moving your bees around doesn't beat this hive for this goal. Add combo bees can bring in the bees it lacks."
-            : settings.maxNew
-              ? `No better hive within ${settings.maxNew} new bee${settings.maxNew === 1 ? "" : "s"}. Raise Max new bees${settings.keep ? " or turn off Keep my bees" : ""}.`
-              : settings.keep
-                ? "The empty slots aren't enough for a better hive. Turn off Keep my bees to let it replace some."
-                : "Try another goal, or a higher level for the new bees."}
-          {!settings.thorough && " Deep search looks further too."}
+          {settings.mode === "trim"
+            ? "No combo of this hive can share a bee with another, so every bee is needed."
+            : settings.mode === "arrange"
+              ? "Moving your bees around doesn't beat this hive for this goal. Add combo bees can bring in the bees it lacks."
+              : settings.maxNew
+                ? `No better hive within ${settings.maxNew} new bee${settings.maxNew === 1 ? "" : "s"}. Raise Max new bees${settings.keep ? " or turn off Keep my bees" : ""}.`
+                : settings.keep
+                  ? "The empty slots aren't enough for a better hive. Turn off Keep my bees to let it replace some."
+                  : "Try another goal, or a higher level for the new bees."}
+          {!settings.thorough &&
+            settings.mode !== "trim" &&
+            " Deep search looks further too."}
         </span>
         <Button
           variant="ghost"

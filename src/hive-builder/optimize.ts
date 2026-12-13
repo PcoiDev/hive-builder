@@ -2,11 +2,14 @@
 // combos, pollen, conversion, attack or capacity) and hands it back to be
 // previewed, then applied or dropped.
 //
-// Two ways to change the hive:
+// Three ways to change the hive:
 // - "arrange" only moves the bees already there, so the visitor ends up with
 //   the same bees, beequips and mutations, lined up into more combos;
 // - "build" places combo bees, either around the bees already there (keep)
-//   or over them, with the level and gifted the visitor picks.
+//   or over them, with the level and gifted the visitor picks;
+// - "trim" keeps every combo the hive makes with fewer bees: it moves them so
+//   combos share bees (two combos that each need a Bomber can share one),
+//   and takes off the copies that are no longer needed, to free slots.
 //
 // The search is simulated annealing: try a small change, keep it if the
 // score goes up, and sometimes keep it even if it goes down, less and less
@@ -30,6 +33,7 @@ import {
   COMBO_HUES,
   cellMatches,
   comboPlacements,
+  findCombos,
   isEventBee,
   mutationForGroup,
   parseEffect,
@@ -40,7 +44,7 @@ import { hiveStats } from "./stats"
 import type { Account, Combo, Hive, HiveBee } from "./types"
 
 export type Goal = "combos" | "pollen" | "convert" | "attack" | "capacity"
-export type Mode = "arrange" | "build"
+export type Mode = "arrange" | "build" | "trim"
 
 export const GOALS: { id: Goal; label: string; hint: string }[] = [
   {
@@ -115,6 +119,8 @@ export interface OptimizeResult {
   lost: Combo[]
   /** Slots the result changes. */
   changed: number[]
+  /** Trim: the bees taken off. */
+  freed: number
 }
 
 /** What the goal's number is called. */
@@ -537,6 +543,65 @@ function tidy(hive: Hive, start: Hive, size: number): Hive {
   return next
 }
 
+/**
+ * The hive without its duplicate combos: for each combo it completes, one
+ * spot is kept, picked so the spots kept share as many bees as they can;
+ * the bees only the other spots use are taken off. Every combo stays, and
+ * so does every bee no combo uses, and every slot in `fixed`.
+ */
+function trimDuplicates(
+  hive: Hive,
+  size: number,
+  fixed: ReadonlySet<number> = new Set()
+): { hive: Hive; freed: number } {
+  const spots = new Map<string, number[][]>()
+  for (const { combo, slots } of findCombos(hive, size).active)
+    spots.set(combo.id, [...(spots.get(combo.id) ?? []), slots])
+
+  // How many kept spots use each slot.
+  const uses = new Map<number, number>()
+  const add = (slots: number[], step: number) =>
+    slots.forEach((slot) => uses.set(slot, (uses.get(slot) ?? 0) + step))
+  // The bees a spot would keep that no other kept spot already does.
+  const cost = (slots: number[]) =>
+    slots.filter((slot) => !uses.get(slot) && !fixed.has(slot)).length
+  const chosen = new Map<string, number[]>()
+  // Combos with one spot first: theirs are kept whatever happens. Then each
+  // of the others takes its cheapest spot, and a few rounds let each one
+  // change its mind now that the others have picked.
+  const order = [...spots.keys()].sort(
+    (a, b) => spots.get(a)!.length - spots.get(b)!.length
+  )
+  for (let round = 0; round < 4; round++) {
+    let moved = false
+    for (const id of order) {
+      const options = spots.get(id)!
+      const current = chosen.get(id)
+      if (current) {
+        if (options.length === 1) continue
+        add(current, -1)
+      }
+      let best = current ?? options[0]
+      for (const slots of options) if (cost(slots) < cost(best)) best = slots
+      if (best !== current) moved = true
+      chosen.set(id, best)
+      add(best, 1)
+    }
+    if (!moved) break
+  }
+
+  const next = hive.slice()
+  let freed = 0
+  for (const options of spots.values())
+    for (const slots of options)
+      for (const slot of slots)
+        if (!uses.get(slot) && !fixed.has(slot) && next[slot]) {
+          next[slot] = null
+          freed++
+        }
+  return { hive: next, freed }
+}
+
 /** Hands control back to the page between slices. */
 const yieldToPage = () =>
   new Promise<void>((resolve) => {
@@ -584,6 +649,186 @@ export interface OptimizeOutcome {
   noRoom: boolean
 }
 
+// ---------------------------------------------------------------------------
+// Remove duplicates
+
+/** What losing one of the hive's combos costs, in bees: far more than any. */
+const LOST_COST = 100
+
+/**
+ * Remove duplicates: the same search as the other modes, on a different
+ * score. The combos the hive makes must all stay; each bee taken off gains
+ * one. Only a copy can go: a bee of a kind some combo of the hive uses, with
+ * another of its kind still in the hive. Between two copies, the better one
+ * (level, gifted, mutation, beequip) stays, all else equal.
+ */
+async function trimRun(
+  start: Hive,
+  options: OptimizeOptions,
+  ctx: Context,
+  before: Score,
+  rate: (hive: Hive) => Score,
+  {
+    onProgress,
+    signal,
+  }: { onProgress?: (done: number) => void; signal?: AbortSignal }
+): Promise<OptimizeOutcome> {
+  const size = options.size
+  const kept = activeCombos(start, size)
+  const keptIds = new Set(kept.map((combo) => combo.id))
+  const kinds = new Set(kept.flatMap((combo) => combo.slots.map((c) => c.bee)))
+  const trimCtx: Context = { ...ctx, combos: kept }
+  const beesIn = (hive: Hive) => {
+    let count = 0
+    for (let slot = 0; slot < size; slot++) if (hive[slot]) count++
+    return count
+  }
+  const startBees = beesIn(start)
+  // The bees the hive started with, by object: moves keep the objects, so
+  // the ones missing from a hive are the ones taken off.
+  const startPool = ctx.free.flatMap((slot) =>
+    start[slot] ? [start[slot]!] : []
+  )
+
+  const energyOf = (hive: Hive) => {
+    const now = new Set(activeCombos(hive, size).map((combo) => combo.id))
+    let lost = 0
+    for (const id of keptIds) if (!now.has(id)) lost++
+    let bees = 0
+    let quality = 0
+    for (let slot = 0; slot < size; slot++) {
+      const bee = hive[slot]
+      if (!bee) continue
+      bees++
+      quality +=
+        bee.level +
+        (bee.gifted ? 5 : 0) +
+        (bee.mutation ? 3 : 0) +
+        (bee.beequip ? 3 : 0)
+    }
+    return -LOST_COST * lost - bees + quality * 1e-4
+  }
+
+  /** Takes off a copy: a combo kind with another bee of its kind left. */
+  const removeMove = (hive: Hive): Hive | null => {
+    const count = new Map<string, number>()
+    for (let slot = 0; slot < size; slot++) {
+      const bee = hive[slot]
+      if (bee) count.set(bee.bee, (count.get(bee.bee) ?? 0) + 1)
+    }
+    const copies = ctx.free.filter((slot) => {
+      const bee = hive[slot]
+      return bee && kinds.has(bee.bee) && (count.get(bee.bee) ?? 0) >= 2
+    })
+    if (copies.length === 0) return null
+    const next = hive.slice()
+    next[pick(copies)] = null
+    return next
+  }
+  /** Puts a bee taken off back on an empty slot. */
+  const restoreMove = (hive: Hive): Hive | null => {
+    const here = new Set(hive)
+    const away = startPool.filter((bee) => !here.has(bee))
+    const empty = ctx.free.filter((slot) => !hive[slot])
+    if (away.length === 0 || empty.length === 0) return null
+    const next = hive.slice()
+    next[pick(empty)] = pick(away)
+    return next
+  }
+  const step = (hive: Hive): Hive | null => {
+    const roll = Math.random()
+    if (roll < 0.3) return removeMove(hive)
+    if (roll < 0.45) return restoreMove(hive)
+    if (roll < 0.75) return gatherMove(hive, trimCtx)
+    return swapMove(hive, trimCtx)
+  }
+
+  const startEnergy = energyOf(start)
+  const front: (Found | undefined)[] = []
+  const consider = (candidate: Hive, e: number) => {
+    const changed = changedCount(candidate, start, size)
+    const known = front[changed]
+    if (!known || e > known.energy + 1e-12)
+      front[changed] = { hive: candidate, score: before, energy: e }
+  }
+
+  // A first answer: drop the combo spots made twice.
+  const seed = trimDuplicates(start, size, options.locked).hive
+  consider(seed, energyOf(seed))
+
+  const prices = PASS_PRICES.combos
+  const [t0, t1] = TEMPERATURE.combos
+  const perPass = Math.max(1, Math.floor(options.iterations / prices.length))
+  const total = perPass * prices.length
+  let done = 0
+  for (const price of prices) {
+    let current = start
+    let currentEnergy = startEnergy
+    let i = 0
+    while (i < perPass) {
+      if (signal?.aborted) throw new DOMException("Stopped", "AbortError")
+      const sliceEnd = performance.now() + SLICE_MS
+      while (i < perPass && performance.now() < sliceEnd) {
+        for (let k = 0; k < 8 && i < perPass; k++, i++) {
+          const candidate = step(current)
+          if (!candidate) continue
+          const e = energyOf(candidate)
+          consider(candidate, e)
+          const priced = e - price * changedCount(candidate, start, size)
+          const t = t0 * (t1 / t0) ** (i / perPass)
+          if (
+            priced >= currentEnergy ||
+            Math.random() < Math.exp((priced - currentEnergy) / t)
+          ) {
+            current = candidate
+            currentEnergy = priced
+          }
+        }
+      }
+      onProgress?.((done + i) / total)
+      await yieldToPage()
+    }
+    done += perPass
+  }
+
+  // Each proposal frees at least one more bee than the one before it.
+  const ladder: Found[] = []
+  let floor = startEnergy
+  for (const found of front) {
+    if (!found || found.energy <= floor + MIN_STEP.combos) continue
+    ladder.push(found)
+    floor = found.energy
+  }
+  const picked = spread(ladder)
+  const proposals = picked.map((found, index): OptimizeResult => {
+    const now = activeCombos(found.hive, size)
+    return {
+      hive: found.hive,
+      best: index === picked.length - 1,
+      hues: [],
+      before,
+      after: rate(found.hive),
+      gained: now.filter((combo) => !keptIds.has(combo.id)),
+      lost: [],
+      changed: changedSlots(found.hive, start, size),
+      freed: startBees - beesIn(found.hive),
+    }
+  })
+  return { before, proposals, noRoom: false }
+}
+
+/** Too many proposals: the smallest, the best and some spread between. */
+function spread<T>(ladder: T[]): T[] {
+  if (ladder.length <= MAX_PROPOSALS) return ladder
+  const last = ladder.length - 1
+  const at = new Set(
+    Array.from({ length: MAX_PROPOSALS }, (_, n) =>
+      Math.round((n * last) / (MAX_PROPOSALS - 1))
+    )
+  )
+  return ladder.filter((_, index) => at.has(index))
+}
+
 export async function optimize(
   hive: Hive,
   options: OptimizeOptions,
@@ -599,6 +844,8 @@ export async function optimize(
   const rate = (candidate: Hive) =>
     score(candidate, options, unwantedIds, avoidIds)
   const before = rate(start)
+  if (options.mode === "trim")
+    return trimRun(start, options, ctx, before, rate, { onProgress, signal })
   const kind = options.goal === "combos" ? "combos" : "ratio"
   const [t0, t1] = TEMPERATURE[kind]
   const startEnergy = energy(before, options.goal)
@@ -733,17 +980,7 @@ export async function optimize(
     ladder.push(found)
     floor = found.energy
   }
-  // Too many: keep the smallest, the best and some spread between them.
-  let picked = ladder
-  if (ladder.length > MAX_PROPOSALS) {
-    const last = ladder.length - 1
-    const at = new Set(
-      Array.from({ length: MAX_PROPOSALS }, (_, n) =>
-        Math.round((n * last) / (MAX_PROPOSALS - 1))
-      )
-    )
-    picked = ladder.filter((_, index) => at.has(index))
-  }
+  const picked = spread(ladder)
 
   const was = new Set(activeCombos(start, size).map((c) => c.id))
   const proposals = picked.map((found, index): OptimizeResult => {
@@ -760,6 +997,7 @@ export async function optimize(
         (combo) => was.has(combo.id) && !nowIds.has(combo.id)
       ),
       changed: changedSlots(found.hive, start, size),
+      freed: 0,
     }
   })
 
