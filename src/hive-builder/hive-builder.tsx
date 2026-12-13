@@ -68,7 +68,7 @@ import { BeePanel } from "./panels"
 import { PRESETS, type Preset } from "./presets"
 import { PresetsPanel } from "./presets-panel"
 import { ScanDialog } from "./scan-dialog"
-import { takeScreenshot } from "./screenshot"
+import { takeScreenshot, type ScreenshotLayout } from "./screenshot"
 import { SlotMenu, type SlotMenuState } from "./slot-menu"
 import { hiveStats } from "./stats"
 import { StatsPanel } from "./stats-panel"
@@ -328,6 +328,7 @@ function Builder() {
     null
   )
   const [shooting, setShooting] = React.useState(false)
+  const [shotLayout, setShotLayout] = React.useState<ScreenshotLayout>("stats")
   const boardRef = React.useRef<HTMLDivElement>(null)
   const importRef = React.useRef<HTMLInputElement>(null)
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -936,10 +937,11 @@ function Builder() {
     setSaved(next)
     writeStorage(SAVED_KEY, JSON.stringify(next))
   }
-  const screenshot = async () => {
+  const screenshot = async (layout: ScreenshotLayout = shotLayout) => {
     const svg = boardRef.current?.querySelector("svg")
     if (!svg) return
     setShooting(true)
+    setShotLayout(layout)
     setHighlight(null)
     try {
       const blob = await takeScreenshot({
@@ -948,8 +950,13 @@ function Builder() {
         size,
         combos: uniqueActive,
         title: saveName.trim() || "My hive",
+        layout,
       })
-      setShot({ blob, url: URL.createObjectURL(blob) })
+      // A new layout replaces the picture shown.
+      setShot((old) => {
+        if (old) URL.revokeObjectURL(old.url)
+        return { blob, url: URL.createObjectURL(blob) }
+      })
     } catch {
       setNotice("Couldn't take the screenshot.")
     } finally {
@@ -1344,7 +1351,7 @@ function Builder() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={screenshot}
+                onClick={() => screenshot()}
                 disabled={stats.count === 0 || shooting}
               >
                 <Camera />
@@ -1600,14 +1607,41 @@ function Builder() {
           <DialogHeader>
             <DialogTitle>Screenshot</DialogTitle>
             <DialogDescription>
-              The hive with its stats, ready to share.
+              {shotLayout === "hive"
+                ? "The hive alone, ready to share."
+                : "The hive with its stats, ready to share."}
             </DialogDescription>
           </DialogHeader>
+          <div className="grid grid-cols-2 gap-1.5" role="radiogroup">
+            {(
+              [
+                ["hive", "Hive"],
+                ["stats", "Hive + stats"],
+              ] as const
+            ).map(([layout, label]) => (
+              <Button
+                key={layout}
+                size="sm"
+                role="radio"
+                aria-checked={shotLayout === layout}
+                variant={shotLayout === layout ? "default" : "outline"}
+                disabled={shooting}
+                onClick={() => shotLayout !== layout && screenshot(layout)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
           {shot && (
             <img
               src={shot.url}
-              alt="The hive and its stats"
-              className="w-full rounded-lg ring-1 ring-foreground/10"
+              alt={
+                shotLayout === "hive" ? "The hive" : "The hive and its stats"
+              }
+              className={cn(
+                "max-h-[65vh] w-full rounded-lg object-contain ring-1 ring-foreground/10 transition-opacity",
+                shooting && "opacity-50"
+              )}
             />
           )}
           <DialogFooter>
