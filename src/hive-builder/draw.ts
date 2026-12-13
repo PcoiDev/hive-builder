@@ -80,15 +80,16 @@ export function starPoints(
 /**
  * The outline around a group of cells, drawn on the edges no other cell of
  * the group touches. Cells are given in doubled coordinates (column, up).
- * With `inset`, the outline is pulled that far into the group, corners
- * mitred, so outlines of combos that share or border cells sit side by side
- * instead of on top of each other. With `keep`, only the edges of the cells
- * it accepts (by index) are returned, still shaped by the whole group.
+ * With `inset`, the outline is pulled that far into the group, so outlines
+ * of combos that share or border cells sit side by side instead of on top of
+ * each other; as a function, it gives each edge its own inset, by cell index
+ * and edge (an index in EDGES). With `keep`, only the edges of the cells it
+ * accepts (by index) are returned, still shaped by the whole group.
  */
 export function clusterOutline(
   cells: { c: number; up: number; x: number; y: number }[],
   r: number,
-  inset = 0,
+  inset: number | ((cell: number, edge: number) => number) = 0,
   keep?: (cell: number) => boolean
 ) {
   const taken = new Set(cells.map((cell) => `${cell.c},${cell.up}`))
@@ -99,10 +100,11 @@ export function clusterOutline(
     b: { x: number; y: number }
     nx: number
     ny: number
+    inset: number
   }[] = []
   cells.forEach((cell, index) => {
-    for (const edge of EDGES) {
-      if (taken.has(`${cell.c + edge.dc},${cell.up + edge.du}`)) continue
+    EDGES.forEach((edge, side) => {
+      if (taken.has(`${cell.c + edge.dc},${cell.up + edge.du}`)) return
       const a = (edge.angle * Math.PI) / 180
       // y points down on screen, so the edge's sine flips.
       const mx = cell.x + Math.cos(a) * apothem
@@ -116,30 +118,37 @@ export function clusterOutline(
         // Inward: from the edge toward its cell's center.
         nx: -Math.cos(a),
         ny: Math.sin(a),
+        inset: typeof inset === "number" ? inset : inset(index, side),
       })
-    }
+    })
   })
   const kept = keep ? edges.filter((edge) => keep(edge.cell)) : edges
-  if (inset === 0)
+  if (edges.every((edge) => edge.inset === 0))
     return kept.map(({ a, b }) => ({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }))
 
   // Every corner of the outline joins exactly two edges (on a hex grid two
-  // of the three cells at a corner always touch). The inset corner is the
-  // miter of their two inward normals.
+  // of the three cells at a corner always touch), never parallel. The inset
+  // corner is where the two edges, each moved in by its own inset, cross:
+  // the point p + v with v·n = d for each edge's inward normal n and inset d.
   const key = (p: { x: number; y: number }) =>
     `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`
-  const normals = new Map<string, { x: number; y: number }[]>()
+  const sides = new Map<string, { nx: number; ny: number; d: number }[]>()
   for (const edge of edges) {
     for (const p of [edge.a, edge.b]) {
-      const list = normals.get(key(p)) ?? []
-      list.push({ x: edge.nx, y: edge.ny })
-      normals.set(key(p), list)
+      const list = sides.get(key(p)) ?? []
+      list.push({ nx: edge.nx, ny: edge.ny, d: edge.inset })
+      sides.set(key(p), list)
     }
   }
   const move = (p: { x: number; y: number }) => {
-    const [n, m = n] = normals.get(key(p))!
-    const scale = inset / (1 + n.x * m.x + n.y * m.y)
-    return { x: p.x + (n.x + m.x) * scale, y: p.y + (n.y + m.y) * scale }
+    const [n, m] = sides.get(key(p))!
+    const det = m ? n.nx * m.ny - n.ny * m.nx : 0
+    if (!m || Math.abs(det) < 1e-9)
+      return { x: p.x + n.nx * n.d, y: p.y + n.ny * n.d }
+    return {
+      x: p.x + (n.d * m.ny - m.d * n.ny) / det,
+      y: p.y + (n.nx * m.d - m.nx * n.d) / det,
+    }
   }
   return kept.map(({ a, b }) => {
     const p = move(a)

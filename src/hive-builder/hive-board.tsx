@@ -16,6 +16,7 @@ import {
   cellCenter,
   cellOf,
   COLS,
+  EDGES,
   SLOT_COUNT,
   TOP_UP,
   upOf,
@@ -31,8 +32,8 @@ const HEIGHT = (TOP_UP - upOf(1, 1)) * APOTHEM + 2 * APOTHEM + PAD * 2
 
 /**
  * How far a combo outline sits inside its cells, and how much further the
- * second ring goes. There are two rings at most, side by side along the
- * edge: a third combo on the same bees shares the inner ring.
+ * second ring goes. There are two rings at most, side by side along an
+ * edge: a third combo along the same edge shares the inner ring.
  */
 const OUTLINE_INSET = 2
 const RING_STEP = 3
@@ -288,9 +289,11 @@ function HiveBoard({
   )
 
   // One outline per combo spot; the same spot found twice draws once. Each
-  // sits a little inside its cells, so two combos side by side both show;
-  // combos sharing bees nest, one ring further in per combo, so every combo
-  // a bee is part of stays visible. Bigger combos go first, on the outside.
+  // sits a little inside its cells, so two combos side by side both show.
+  // Where two combos run along the same edge of the same cell, the second
+  // goes one ring further in, so both stay visible; an edge no other combo
+  // takes keeps the outer ring, so a combo only steps in where it must.
+  // Bigger combos claim the outer ring first.
   const outlines = React.useMemo(() => {
     const seen = new Set<string>()
     const spots = active
@@ -301,18 +304,22 @@ function HiveBoard({
         return true
       })
       .sort((a, b) => b.slots.length - a.slots.length)
-    const ringsAt = new Map<number, Set<number>>()
+    // How many combos already run along each cell edge, by "slot:edge".
+    const along = new Map<string, number>()
     const rings = spots.map((entry) => {
-      let ring = 0
-      while (
-        ring < MAX_RING &&
-        entry.slots.some((slot) => ringsAt.get(slot)?.has(ring))
+      const inSpot = new Set(
+        entry.slots.map((slot) => `${CENTERS[slot].c},${CENTERS[slot].up}`)
       )
-        ring++
+      const ring = new Map<string, number>()
       for (const slot of entry.slots) {
-        const taken = ringsAt.get(slot) ?? new Set<number>()
-        taken.add(ring)
-        ringsAt.set(slot, taken)
+        const { c, up } = CENTERS[slot]
+        EDGES.forEach((edge, side) => {
+          if (inSpot.has(`${c + edge.dc},${up + edge.du}`)) return
+          const key = `${slot}:${side}`
+          const count = along.get(key) ?? 0
+          ring.set(key, Math.min(count, MAX_RING))
+          along.set(key, count + 1)
+        })
       }
       return ring
     })
@@ -322,23 +329,24 @@ function HiveBoard({
     for (const entry of spots)
       for (const slot of entry.slots)
         combosAt.set(slot, (combosAt.get(slot) ?? 0) + 1)
-    // Inner rings first, so each outer ring is drawn over its neighbour's
-    // dark edge and every color keeps its full width.
+    // Smaller combos first, so the outer rings are drawn over their
+    // neighbour's dark edge and every color keeps its full width.
     return spots
       .map((entry, index) => {
         const cells = entry.slots.map((slot) => CENTERS[slot])
-        const inset = OUTLINE_INSET + rings[index] * RING_STEP
+        const inset = (cell: number, side: number) =>
+          OUTLINE_INSET +
+          (rings[index].get(`${entry.slots[cell]}:${side}`) ?? 0) * RING_STEP
         const shared = (cell: number) =>
           (combosAt.get(entry.slots[cell]) ?? 0) > 1
         return {
           key: `${entry.combo.id}:${entry.slots.join(",")}`,
           color: entry.combo.color,
-          ring: rings[index],
           solid: clusterOutline(cells, R, inset, (cell) => !shared(cell)),
           shared: clusterOutline(cells, R, inset, shared),
         }
       })
-      .sort((a, b) => b.ring - a.ring)
+      .reverse()
   }, [active])
 
   const { ghosts, valid, previewOutline } = React.useMemo(() => {
