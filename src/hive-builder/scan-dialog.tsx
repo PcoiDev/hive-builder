@@ -1,8 +1,9 @@
 // Reading a hive from a game screenshot: drop or paste the image, check the
-// grid the reader laid over it (four handles move it), fix the cells it
-// wasn't sure about, then import. The reading itself is in scan.ts.
+// grid the reader laid over it (four handles move it), then each cell's bee,
+// level, gifted star and mutation as read, fix what's off, and import. The
+// reading itself is in scan.ts (the bees) and scan-marks.ts (the rest).
 
-import { ImageUp, Loader2, RotateCcw, ScanSearch } from "lucide-react"
+import { ImageUp, Loader2 } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
@@ -23,7 +24,7 @@ import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 
 import { BEES, MAX_LEVEL } from "./bees"
-import { hexPoints } from "./draw"
+import { hexPoints, MUTATION_COLORS } from "./draw"
 import { BeeHex } from "./hex"
 import {
   cellCenter,
@@ -32,6 +33,8 @@ import {
   emptyHive,
   isEventBee,
   MIN_SLOTS,
+  mutationForGroup,
+  mutationRange,
   SLOT_COUNT,
   TOP_UP,
   upOf,
@@ -46,9 +49,10 @@ import {
   type Raster,
 } from "./scan"
 import { loadTemplates, rasterOf } from "./scan-load"
-import type { Hive, Rarity } from "./types"
+import { readMarks, type CellMarks } from "./scan-marks"
+import type { Hive, HiveBee, Rarity } from "./types"
 
-/** Below this, a cell is flagged for the visitor to check. */
+/** Below this, a reading is flagged for the visitor to check. */
 const SURE = 0.5
 
 const HANDLES = [
@@ -66,6 +70,9 @@ const RARITIES: Rarity[] = [
   "Mythic",
   "Event",
 ]
+
+const MUTATION_GROUPS = Object.keys(MUTATION_COLORS)
+const LEVELS = Array.from({ length: MAX_LEVEL }, (_, i) => i + 1)
 
 // The small hive on the right, laid out like the board.
 const R = 30
@@ -87,6 +94,48 @@ interface Loaded {
   image: Raster
 }
 
+interface Reading {
+  bees: CellReading[]
+  marks: CellMarks[]
+}
+
+/** What a cell will import as. */
+interface Cell {
+  bee: string | null
+  level: number
+  gifted: boolean
+  /** Mutation group, null for none. */
+  mutation: string | null
+}
+
+const SLOTS = Array.from({ length: SLOT_COUNT }, (_, slot) => slot)
+
+/** Reads every slot's bee, then its level, gifted star and mutation. */
+async function readAll(image: Raster, corners: Corners): Promise<Reading> {
+  const templates = await loadTemplates()
+  const bees = readHive(image, corners, templates, SLOT_COUNT)
+  await nextPaint()
+  return { bees, marks: readMarks(image, corners, SLOTS) }
+}
+
+/** A cell as the hive stores it; a mutation rolls the middle of its range. */
+function toHiveBee(cell: Cell): HiveBee | null {
+  if (!cell.bee) return null
+  const bee: HiveBee = { bee: cell.bee, gifted: cell.gifted, level: cell.level }
+  const mutation = cell.mutation ? mutationForGroup(cell.mutation) : undefined
+  if (mutation) {
+    const { min, max } = mutationRange(mutation, cell.level)
+    const value = (min + max) / 2
+    bee.mutation = {
+      id: mutation.id,
+      value: Number(
+        (Math.round(value / mutation.step) * mutation.step).toFixed(2)
+      ),
+    }
+  }
+  return bee
+}
+
 export function ScanDialog({
   onClose,
   defaults,
@@ -98,14 +147,15 @@ export function ScanDialog({
 }) {
   const [loaded, setLoaded] = React.useState<Loaded | null>(null)
   const [corners, setCorners] = React.useState<Corners | null>(null)
-  const [readings, setReadings] = React.useState<CellReading[] | null>(null)
+  const [reading, setReading] = React.useState<Reading | null>(null)
   const [busy, setBusy] = React.useState<"loading" | "reading" | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [size, setSize] = React.useState(SLOT_COUNT)
-  const [level, setLevel] = React.useState(defaults.level)
-  const [gifted, setGifted] = React.useState(defaults.gifted)
-  /** The visitor's corrections, by slot; null for an empty slot. */
-  const [fixes, setFixes] = React.useState<Record<number, string | null>>({})
+  /** The visitor's changes, by slot, over what was read. */
+  const [edits, setEdits] = React.useState<Record<number, Partial<Cell>>>({})
+  /** A level or gifted state for every bee, over what was read. */
+  const [allLevel, setAllLevel] = React.useState<number | null>(null)
+  const [allGifted, setAllGifted] = React.useState<boolean | null>(null)
   const [picked, setPicked] = React.useState<number | null>(null)
   const fileRef = React.useRef<HTMLInputElement>(null)
 
@@ -124,19 +174,18 @@ export function ScanDialog({
     setError(null)
     setBusy("loading")
     try {
-      const [image, templates] = await Promise.all([
-        rasterOf(file),
-        loadTemplates(),
-      ])
+      const [image] = await Promise.all([rasterOf(file), loadTemplates()])
       setBusy("reading")
       await nextPaint()
       const guess = guessCorners(image, SLOT_COUNT)
-      const read = readHive(image, guess, templates, SLOT_COUNT)
+      const read = await readAll(image, guess)
       setLoaded({ url: URL.createObjectURL(file), image })
       setCorners(guess)
-      setReadings(read)
-      setSize(hiveSize(read))
-      setFixes({})
+      setReading(read)
+      setSize(hiveSize(read.bees))
+      setEdits({})
+      setAllLevel(null)
+      setAllGifted(null)
       setPicked(null)
     } catch {
       setError("Couldn't read that image. Try a PNG or JPEG screenshot.")
@@ -150,8 +199,7 @@ export function ScanDialog({
     setBusy("reading")
     await nextPaint()
     try {
-      const templates = await loadTemplates()
-      setReadings(readHive(loaded.image, next, templates, SLOT_COUNT))
+      setReading(await readAll(loaded.image, next))
     } finally {
       setBusy(null)
     }
@@ -176,42 +224,80 @@ export function ScanDialog({
     return () => window.removeEventListener("paste", paste)
   }, [])
 
-  const beeAt = (slot: number): string | null =>
-    slot in fixes ? fixes[slot] : (readings?.[slot]?.candidates[0]?.bee ?? null)
-  const unsure = (slot: number) =>
-    !!readings && !(slot in fixes) && readings[slot].confidence < SURE
-
-  const choose = (slot: number, bee: string | null) => {
-    const next = { ...fixes, [slot]: bee }
-    // An event bee is one of a kind: it leaves any other cell it was on.
-    if (bee && isEventBee(bee)) {
-      for (let other = 0; other < SLOT_COUNT; other++)
-        if (other !== slot && beeAt(other) === bee) next[other] = null
+  const cellAt = (slot: number): Cell => {
+    const bees = reading?.bees[slot]
+    const marks = reading?.marks[slot]
+    const edit = edits[slot] ?? {}
+    return {
+      bee:
+        "bee" in edit ? (edit.bee ?? null) : (bees?.candidates[0]?.bee ?? null),
+      level: edit.level ?? allLevel ?? marks?.level ?? defaults.level,
+      gifted: edit.gifted ?? allGifted ?? marks?.gifted ?? defaults.gifted,
+      mutation:
+        "mutation" in edit
+          ? (edit.mutation ?? null)
+          : (marks?.mutation ?? null),
     }
-    setFixes(next)
+  }
+  /** What's worth a second look in a cell: its bee, its level. */
+  const doubts = (slot: number) => {
+    if (!reading || slot >= size) return { bee: false, level: false }
+    const edit = edits[slot] ?? {}
+    const bee = !("bee" in edit) && reading.bees[slot].confidence < SURE
+    const level =
+      !!cellAt(slot).bee &&
+      edit.level === undefined &&
+      allLevel === null &&
+      (reading.marks[slot].level === null ||
+        reading.marks[slot].levelConfidence < SURE)
+    return { bee, level }
+  }
+  const unsure = (slot: number) => {
+    const doubt = doubts(slot)
+    return doubt.bee || doubt.level
   }
 
-  const slots = Array.from({ length: size }, (_, slot) => slot)
+  const edit = (slot: number, change: Partial<Cell>) => {
+    const next = { ...edits, [slot]: { ...edits[slot], ...change } }
+    // An event bee is one of a kind: it leaves any other cell it was on.
+    if (change.bee && isEventBee(change.bee)) {
+      for (let other = 0; other < SLOT_COUNT; other++)
+        if (other !== slot && cellAt(other).bee === change.bee)
+          next[other] = { ...next[other], bee: null }
+    }
+    setEdits(next)
+  }
+
+  const slots = SLOTS.slice(0, size)
   const toCheck = slots.filter(unsure)
-  const count = slots.filter((slot) => beeAt(slot)).length
+  const cells = slots.map(cellAt)
+  const count = cells.filter((cell) => cell.bee).length
+  const placed = cells.filter((cell) => cell.bee)
+  const levels = placed.map((cell) => cell.level)
+  const levelText = levels.length
+    ? Math.min(...levels) === Math.max(...levels)
+      ? `level ${levels[0]}`
+      : `levels ${Math.min(...levels)} to ${Math.max(...levels)}`
+    : null
+  const giftedCount = placed.filter((cell) => cell.gifted).length
+  const mutatedCount = placed.filter((cell) => cell.mutation).length
 
   const importHive = () => {
     const hive = emptyHive()
-    for (const slot of slots) {
-      const bee = beeAt(slot)
-      if (bee) hive[slot] = { bee, gifted, level }
-    }
+    slots.forEach((slot) => {
+      hive[slot] = toHiveBee(cellAt(slot))
+    })
     onImport(hive, size)
   }
 
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Read a hive from a screenshot</DialogTitle>
           <DialogDescription>
-            Face your hive in game, all of it in view. Check the amber cells,
-            then import.
+            Face your hive in game, all of it in view. Bees, levels, gifted and
+            mutations are read; check the amber cells, then import.
           </DialogDescription>
         </DialogHeader>
 
@@ -227,7 +313,7 @@ export function ScanDialog({
           }}
         />
 
-        {!loaded || !corners || !readings ? (
+        {!loaded || !corners || !reading ? (
           <DropZone
             busy={busy}
             error={error}
@@ -235,33 +321,57 @@ export function ScanDialog({
             onBrowse={() => fileRef.current?.click()}
           />
         ) : (
-          <div className="-mx-4 grid max-h-[65vh] gap-4 overflow-y-auto px-4 md:grid-cols-[minmax(0,1fr)_15rem]">
-            <Overlay
-              loaded={loaded}
-              corners={corners}
-              size={size}
-              picked={picked}
-              unsure={unsure}
-              busy={busy === "reading"}
-              onCorners={setCorners}
-              onRelease={reread}
-              onRefit={() => {
-                const guess = guessCorners(loaded.image, SLOT_COUNT)
-                setCorners(guess)
-                reread(guess)
-              }}
-              onPick={setPicked}
-            />
+          <div className="-mx-4 grid max-h-[70vh] gap-5 overflow-y-auto px-4 md:grid-cols-[minmax(0,1fr)_19rem]">
+            <div className="flex min-w-0 flex-col gap-4">
+              <Overlay
+                loaded={loaded}
+                corners={corners}
+                size={size}
+                picked={picked}
+                unsure={unsure}
+                busy={busy === "reading"}
+                onCorners={setCorners}
+                onRelease={reread}
+                onRefit={() => {
+                  const guess = guessCorners(loaded.image, SLOT_COUNT)
+                  setCorners(guess)
+                  reread(guess)
+                }}
+                onPick={setPicked}
+              />
+              {picked !== null && picked < size && (
+                <CellFix
+                  slot={picked}
+                  reading={reading.bees[picked]}
+                  cell={cellAt(picked)}
+                  doubt={doubts(picked)}
+                  onChange={(change) => edit(picked, change)}
+                  onClose={() => setPicked(null)}
+                />
+              )}
+            </div>
 
             <div className="flex min-w-0 flex-col gap-3">
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                <Chip>
+                  {count} bee{count === 1 ? "" : "s"}
+                </Chip>
+                {levelText && <Chip>{levelText}</Chip>}
+                <Chip>{giftedCount} gifted</Chip>
+                {mutatedCount > 0 && <Chip>{mutatedCount} mutated</Chip>}
+                {toCheck.length > 0 && (
+                  <Chip tone="warn">{toCheck.length} to check</Chip>
+                )}
+              </div>
+
               <svg
                 viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-                className="mx-auto w-full max-w-44"
+                className="mx-auto w-full max-w-52"
                 role="group"
                 aria-label="What it read"
               >
                 {CENTERS.map((center, slot) => {
-                  const bee = slot < size ? beeAt(slot) : null
+                  const cell = slot < size ? cellAt(slot) : null
                   return (
                     <g
                       key={slot}
@@ -277,18 +387,19 @@ export function ScanDialog({
                         }
                         strokeDasharray={slot < size ? undefined : "3 3"}
                       />
-                      {bee && (
+                      {cell?.bee && (
                         <BeeHex
-                          bee={bee}
+                          bee={cell.bee}
                           cx={center.x}
                           cy={center.y}
                           r={R * 0.96}
-                          gifted={gifted}
-                          level={level}
+                          gifted={cell.gifted}
+                          level={cell.level}
+                          mutationGroup={cell.mutation}
                           showLevel
                         />
                       )}
-                      {(unsure(slot) && slot < size) || picked === slot ? (
+                      {unsure(slot) || picked === slot ? (
                         <polygon
                           points={hexPoints(center.x, center.y, R * 0.98)}
                           fill="none"
@@ -305,20 +416,13 @@ export function ScanDialog({
                 })}
               </svg>
 
-              {picked !== null && picked < size ? (
-                <CellFix
-                  slot={picked}
-                  reading={readings[picked]}
-                  bee={beeAt(picked)}
-                  onChoose={(bee) => choose(picked, bee)}
-                />
-              ) : (
-                <p className="text-center text-xs text-muted-foreground">
+              {picked === null || picked >= size ? (
+                <p className="text-center text-xs text-pretty text-muted-foreground">
                   {toCheck.length > 0
-                    ? `${toCheck.length} cell${toCheck.length === 1 ? "" : "s"} to check. Click a cell to change its bee.`
-                    : "Click a cell to change its bee."}
+                    ? "Amber cells were hard to read. Click one to check it."
+                    : "Click a cell to change it."}
                 </p>
-              )}
+              ) : null}
               {toCheck.length > 0 && (
                 <Button
                   variant="outline"
@@ -356,31 +460,60 @@ export function ScanDialog({
                   </NativeSelect>
                 </label>
                 <label className="flex items-center justify-between gap-3 py-2">
-                  <span className="text-muted-foreground">
-                    Every bee's level
-                  </span>
+                  <span className="text-muted-foreground">Levels</span>
                   <NativeSelect
                     size="sm"
-                    value={level}
-                    onChange={(event) => setLevel(Number(event.target.value))}
-                  >
-                    {Array.from({ length: MAX_LEVEL }, (_, i) => i + 1).map(
-                      (value) => (
-                        <NativeSelectOption key={value} value={value}>
-                          Level {value}
-                        </NativeSelectOption>
+                    value={allLevel ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      setAllLevel(value ? Number(value) : null)
+                      // A level for all replaces the ones set by hand.
+                      setEdits((old) =>
+                        Object.fromEntries(
+                          Object.entries(old).map(([slot, change]) => [
+                            slot,
+                            { ...change, level: undefined },
+                          ])
+                        )
                       )
-                    )}
+                    }}
+                  >
+                    <NativeSelectOption value="">As read</NativeSelectOption>
+                    {LEVELS.map((value) => (
+                      <NativeSelectOption key={value} value={value}>
+                        All level {value}
+                      </NativeSelectOption>
+                    ))}
                   </NativeSelect>
                 </label>
                 <label className="flex items-center justify-between gap-3 py-2">
-                  <span className="text-muted-foreground">All gifted</span>
-                  <Switch checked={gifted} onCheckedChange={setGifted} />
+                  <span className="text-muted-foreground">Gifted</span>
+                  <NativeSelect
+                    size="sm"
+                    value={allGifted === null ? "" : allGifted ? "all" : "none"}
+                    onChange={(event) => {
+                      const value = event.target.value
+                      setAllGifted(value ? value === "all" : null)
+                      setEdits((old) =>
+                        Object.fromEntries(
+                          Object.entries(old).map(([slot, change]) => [
+                            slot,
+                            { ...change, gifted: undefined },
+                          ])
+                        )
+                      )
+                    }}
+                  >
+                    <NativeSelectOption value="">As read</NativeSelectOption>
+                    <NativeSelectOption value="all">
+                      All gifted
+                    </NativeSelectOption>
+                    <NativeSelectOption value="none">
+                      None gifted
+                    </NativeSelectOption>
+                  </NativeSelect>
                 </label>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Levels and gifted aren't read: set them here.
-              </p>
             </div>
           </div>
         )}
@@ -392,7 +525,6 @@ export function ScanDialog({
               className="sm:mr-auto"
               onClick={() => fileRef.current?.click()}
             >
-              <ImageUp />
               Another screenshot
             </Button>
           )}
@@ -400,15 +532,35 @@ export function ScanDialog({
             Cancel
           </Button>
           <Button
-            disabled={!readings || count === 0 || busy !== null}
+            disabled={!reading || count === 0 || busy !== null}
             onClick={importHive}
           >
-            <ScanSearch />
             Import {count} bee{count === 1 ? "" : "s"}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function Chip({
+  children,
+  tone,
+}: {
+  children: React.ReactNode
+  tone?: "warn"
+}) {
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2 py-0.5 tabular-nums ring-1",
+        tone === "warn"
+          ? "bg-amber-400/10 text-amber-500 ring-amber-400/40"
+          : "bg-foreground/5 text-muted-foreground ring-foreground/10"
+      )}
+    >
+      {children}
+    </span>
   )
 }
 
@@ -457,7 +609,7 @@ function DropZone({
               Drop a screenshot here, or paste one with Ctrl + V
             </p>
             <p className="text-xs text-muted-foreground">
-              Whole hive in view, no menu over it.
+              Whole hive in view, no menu over it. Levels read best up close.
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={onBrowse}>
@@ -614,7 +766,6 @@ function Overlay({
           disabled={busy}
           onClick={onRefit}
         >
-          <RotateCcw />
           Place it again
         </Button>
       </figcaption>
@@ -622,34 +773,50 @@ function Overlay({
   )
 }
 
-/** One cell's guesses, and every bee to pick from. */
+/** One cell: its bee (the guesses first, then every bee), level, gifted
+ * star and mutation, each as read until changed. */
 function CellFix({
   slot,
   reading,
-  bee,
-  onChoose,
+  cell,
+  doubt,
+  onChange,
+  onClose,
 }: {
   slot: number
   reading: CellReading
-  bee: string | null
-  onChoose: (bee: string | null) => void
+  cell: Cell
+  doubt: { bee: boolean; level: boolean }
+  onChange: (change: Partial<Cell>) => void
+  onClose: () => void
 }) {
   const guesses = reading.candidates.slice(0, 4)
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-border/70 p-3">
-      <p className="text-sm">
-        <span className="font-medium">Slot {slot + 1}</span>{" "}
-        <span className="text-muted-foreground">
-          · {bee ? `${bee} Bee` : "Empty"}
-        </span>
-      </p>
-      <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-col gap-2.5 rounded-xl border border-border/70 p-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-sm">
+          <span className="font-medium">Slot {slot + 1}</span>{" "}
+          <span className="text-muted-foreground">
+            · {cell.bee ? `${cell.bee} Bee` : "Empty"}
+          </span>
+          {doubt.bee && (
+            <span className="text-xs text-amber-500">
+              {" "}
+              · not sure of the bee
+            </span>
+          )}
+        </p>
+        <Button variant="ghost" size="xs" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
         {guesses.map((guess) => (
           <Button
             key={guess.bee ?? "empty"}
-            variant={guess.bee === bee ? "secondary" : "outline"}
+            variant={guess.bee === cell.bee ? "secondary" : "outline"}
             size="xs"
-            onClick={() => onChoose(guess.bee)}
+            onClick={() => onChange({ bee: guess.bee })}
           >
             {guess.bee ? (
               <svg viewBox="-1 -1 2 2" className="size-4" aria-hidden>
@@ -659,24 +826,70 @@ function CellFix({
             {guess.bee ?? "Empty"}
           </Button>
         ))}
+        <NativeSelect
+          size="sm"
+          aria-label="Another bee"
+          value={cell.bee ?? ""}
+          onChange={(event) => onChange({ bee: event.target.value || null })}
+        >
+          <NativeSelectOption value="">Empty</NativeSelectOption>
+          {RARITIES.map((rarity) => (
+            <NativeSelectOptGroup key={rarity} label={rarity}>
+              {BEES.filter((entry) => entry.rarity === rarity).map((entry) => (
+                <NativeSelectOption key={entry.id} value={entry.id}>
+                  {entry.id} Bee
+                </NativeSelectOption>
+              ))}
+            </NativeSelectOptGroup>
+          ))}
+        </NativeSelect>
       </div>
-      <NativeSelect
-        size="sm"
-        aria-label="Another bee"
-        value={bee ?? ""}
-        onChange={(event) => onChoose(event.target.value || null)}
-      >
-        <NativeSelectOption value="">Empty</NativeSelectOption>
-        {RARITIES.map((rarity) => (
-          <NativeSelectOptGroup key={rarity} label={rarity}>
-            {BEES.filter((entry) => entry.rarity === rarity).map((entry) => (
-              <NativeSelectOption key={entry.id} value={entry.id}>
-                {entry.id} Bee
-              </NativeSelectOption>
-            ))}
-          </NativeSelectOptGroup>
-        ))}
-      </NativeSelect>
+      {cell.bee && (
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span className={cn(doubt.level && "text-amber-500")}>
+              {doubt.level ? "Level, not sure" : "Level"}
+            </span>
+            <NativeSelect
+              size="sm"
+              value={cell.level}
+              onChange={(event) =>
+                onChange({ level: Number(event.target.value) })
+              }
+            >
+              {LEVELS.map((value) => (
+                <NativeSelectOption key={value} value={value}>
+                  Level {value}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            Mutation
+            <NativeSelect
+              size="sm"
+              value={cell.mutation ?? ""}
+              onChange={(event) =>
+                onChange({ mutation: event.target.value || null })
+              }
+            >
+              <NativeSelectOption value="">None</NativeSelectOption>
+              {MUTATION_GROUPS.map((group) => (
+                <NativeSelectOption key={group} value={group}>
+                  {group}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className="flex h-7 items-center gap-2 text-xs text-muted-foreground">
+            Gifted
+            <Switch
+              checked={cell.gifted}
+              onCheckedChange={(gifted) => onChange({ gifted })}
+            />
+          </label>
+        </div>
+      )}
     </div>
   )
 }

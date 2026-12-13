@@ -40,6 +40,9 @@ Then open http://localhost:4321. `npm run build` writes a static site to
 - `public/hive-builder/faces-wide/`: the same faces with their edges carried
   outward, the ones the hive draws; `node scripts/pad-faces.mjs` rebuilds
   them after a face is added or changed
+- `src/hive-builder/scan-digits.ts`: the digits of the font the game prints
+  levels in, for the screenshot reader; `node scripts/digits.mjs` rebuilds it
+  (it says which two packages to install first)
 
 ## Adding a preset
 

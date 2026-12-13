@@ -15,8 +15,8 @@
 //    how close the background is to the bee's rarity color adds a little.
 //
 // The result is a best guess per cell with runners-up and a confidence, for
-// the visitor to check before importing. Levels and gifted stars aren't
-// read: the game's level digits are too small to tell apart reliably.
+// the visitor to check before importing. The level, its mutation color and
+// the gifted glow are read in scan-marks.ts.
 
 import { BEES } from "./bees"
 import { FACE_TINTS, RARITY_COLORS } from "./draw"
@@ -371,7 +371,7 @@ export function snapCorners(
 // ---------------------------------------------------------------------------
 // Pixels
 
-function hsv(r: number, g: number, b: number): [number, number, number] {
+export function hsv(r: number, g: number, b: number): [number, number, number] {
   const max = Math.max(r, g, b)
   const min = Math.min(r, g, b)
   const d = max - min
@@ -393,7 +393,7 @@ function isGold(r: number, g: number, b: number) {
 }
 
 /** Bilinear sample of channel `k` at (x, y), clamped to the image. */
-function sample(image: Raster, x: number, y: number, k: number) {
+export function sample(image: Raster, x: number, y: number, k: number) {
   const { width, height, data } = image
   const fx = Math.min(width - 1, Math.max(0, x))
   const fy = Math.min(height - 1, Math.max(0, y))
@@ -432,7 +432,7 @@ const cellU = (i: number) => ((i + 0.5) / N) * 2 - 1
  * gold frame with a raised rim, seen a little from below, so the flat face
  * the decal is on is smaller than the cell and a little low and left.
  */
-const FACE = { x: -0.06, y: 0.08, radius: 0.62 }
+export const FACE = { x: -0.06, y: 0.08, radius: 0.62 }
 
 /**
  * Which samples count: inside the face (its edge left out, where frame and
@@ -594,6 +594,85 @@ function cellPixels(image: Raster, corners: Corners, slot: number) {
   return rgb
 }
 
+/** The correlation of a look with a cell, both normalized over every sample. */
+function fullFit(look: Float32Array, seen: Float32Array) {
+  let dot = 0
+  for (let n = 0; n < look.length; n++) dot += look[n] * seen[n]
+  return dot
+}
+
+/**
+ * The correlation of a look with a cell over some samples only: the look
+ * is normalized over every sample, so it's done again over these, the
+ * cell's already being.
+ */
+function maskedFit(look: Float32Array, seen: Float32Array, kept: number[]) {
+  let dot = 0
+  let spread = 0
+  for (let c = 0; c < 3; c++) {
+    let sum = 0
+    let sumSq = 0
+    for (const n of kept) {
+      const value = look[c * K + n]
+      sum += value
+      sumSq += value * value
+      dot += value * seen[c * K + n]
+    }
+    spread += sumSq - (sum * sum) / kept.length
+  }
+  return spread > 1e-12 ? dot / Math.sqrt(spread) : 0
+}
+
+/** Like normalize, over some samples only; the rest are set to 0. */
+function normalizeOver(look: Float32Array, kept: number[]) {
+  const keep = new Uint8Array(K)
+  for (const n of kept) keep[n] = 1
+  let norm = 0
+  for (let c = 0; c < 3; c++) {
+    let mean = 0
+    for (const n of kept) mean += look[c * K + n]
+    mean /= kept.length
+    for (let n = 0; n < K; n++) {
+      look[c * K + n] = keep[n] ? look[c * K + n] - mean : 0
+      norm += look[c * K + n] ** 2
+    }
+  }
+  norm = Math.sqrt(norm) || 1
+  for (let n = 0; n < look.length; n++) look[n] /= norm
+}
+
+/**
+ * The game marks some bees with an orange radiation badge over the right
+ * of their face. It hides part of the face and looks like no bee, so the
+ * samples it covers (and two around them) are left out. Null when
+ * there's no badge: every sample counts.
+ */
+function badgeFree(rgb: Float32Array): number[] | null {
+  const badge = new Uint8Array(N * N)
+  let count = 0
+  for (const k of INDICES) {
+    const [h, s, v] = hsv(rgb[k * 3], rgb[k * 3 + 1], rgb[k * 3 + 2])
+    if (h >= 14 && h <= 38 && s > 0.6 && v > 0.8 && cellU(k % N) > 0) {
+      badge[k] = 1
+      count++
+    }
+  }
+  if (count < K * 0.03) return null
+  const covered = (k: number) => {
+    const i = k % N
+    const j = Math.floor(k / N)
+    for (let dj = -2; dj <= 2; dj++)
+      for (let di = -2; di <= 2; di++) {
+        const x = i + di
+        const y = j + dj
+        if (x >= 0 && y >= 0 && x < N && y < N && badge[y * N + x]) return true
+      }
+    return false
+  }
+  const kept = INDICES.flatMap((k, n) => (covered(k) ? [] : [n]))
+  return kept.length > K / 4 ? kept : null
+}
+
 function median(values: number[]) {
   const sorted = values.slice().sort((a, b) => a - b)
   return sorted[Math.floor(sorted.length / 2)]
@@ -638,13 +717,16 @@ function readCell(
   INDICES.forEach((k, n) => {
     for (let c = 0; c < 3; c++) seen[c * K + n] = rgb[k * 3 + c]
   })
-  normalize(seen)
+  // The samples to compare: all of them, or those the mutation badge
+  // doesn't cover.
+  const kept = badgeFree(rgb)
+  if (kept) normalizeOver(seen, kept)
+  else normalize(seen)
 
   const candidates: Candidate[] = templates.map((template) => {
     let best = -1
     for (const look of template.looks) {
-      let dot = 0
-      for (let n = 0; n < look.length; n++) dot += look[n] * seen[n]
+      const dot = kept ? maskedFit(look, seen, kept) : fullFit(look, seen)
       if (dot > best) best = dot
     }
     const back =
