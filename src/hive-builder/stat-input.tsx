@@ -22,6 +22,7 @@ export function StatInput({
   step,
   onChange,
   label,
+  reduces,
   className,
 }: {
   unit: Unit
@@ -31,6 +32,8 @@ export function StatInput({
   step: number
   onChange: (value: number) => void
   label: string
+  /** A reduction stored as a positive share: it reads with a minus. */
+  reduces?: boolean
   className?: string
 }) {
   const [text, setText] = React.useState(() => show(value, unit))
@@ -51,7 +54,7 @@ export function StatInput({
     >
       {unit === "mul" && <span className="text-muted-foreground">×</span>}
       {unit !== "mul" && value >= 0 && (
-        <span className="text-muted-foreground">+</span>
+        <span className="text-muted-foreground">{reduces ? "−" : "+"}</span>
       )}
       <input
         value={editing ? text : show(value, unit)}

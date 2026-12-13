@@ -12,6 +12,8 @@ import {
   Crown,
   Gift,
   ListChecks,
+  Lock,
+  LockOpen,
   Minus,
   MousePointerClick,
   Plus,
@@ -47,6 +49,10 @@ export interface SlotMenuProps {
   onEdit: (edit: (bee: HiveBee) => HiveBee) => void
   /** Removes the bee, or every selected bee in a group. */
   onRemove: () => void
+  /** Every slot the menu acts on is pinned for the optimizer. */
+  pinned: boolean
+  /** Pins the slots, or unpins them if they all are. */
+  onTogglePin: () => void
   /** Selects every bee of this bee's kind. */
   onSelectSame: () => void
   /** Leaves only this slot selected. */
@@ -97,6 +103,8 @@ export function SlotMenu({
   copied,
   onEdit,
   onRemove,
+  pinned,
+  onTogglePin,
   onSelectSame,
   onSelectOnly,
   onCopy,
@@ -164,6 +172,16 @@ export function SlotMenu({
         Paste {copied} {where}
       </Item>
     )
+  const pinItem = (
+    <Item
+      icon={pinned ? LockOpen : Lock}
+      onSelect={act(onTogglePin)}
+      hint="optimizer"
+    >
+      {pinned ? "Unpin" : "Pin"}
+      {count > 1 ? ` ${count} slots` : ""}
+    </Item>
+  )
   const levels = group?.map((b) => b.level) ?? []
   const low = Math.min(...levels)
   const high = Math.max(...levels)
@@ -227,6 +245,7 @@ export function SlotMenu({
       {group && group.length === 0 ? (
         <>
           {pasteItem(`into the ${count} slots`)}
+          {pinItem}
           <Item icon={MousePointerClick} onSelect={act(onSelectOnly)}>
             Select only this slot
           </Item>
@@ -268,6 +287,7 @@ export function SlotMenu({
             Cut {group.length} bees
           </Item>
           {pasteItem("here")}
+          {pinItem}
           <Item icon={MousePointerClick} onSelect={act(onSelectOnly)}>
             Select only this bee
           </Item>
@@ -318,6 +338,7 @@ export function SlotMenu({
             Cut bee
           </Item>
           {pasteItem("here")}
+          {pinItem}
           <Item icon={ListChecks} onSelect={act(onSelectSame)}>
             Select every {bee.bee} Bee
           </Item>
@@ -326,12 +347,17 @@ export function SlotMenu({
             Remove bee
           </Item>
         </>
-      ) : copied ? (
-        pasteItem("here")
       ) : (
-        <p className="px-2 pb-1.5 text-xs text-muted-foreground">
-          Copy a bee to paste it here.
-        </p>
+        <>
+          {copied ? (
+            pasteItem("here")
+          ) : (
+            <p className="px-2 pb-1.5 text-xs text-muted-foreground">
+              Copy a bee to paste it here.
+            </p>
+          )}
+          {pinItem}
+        </>
       )}
     </div>,
     document.body

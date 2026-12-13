@@ -4,7 +4,13 @@
 
 import { ACCESSORIES } from "./accessories"
 import { BEEQUIPS } from "./beequips"
-import { bonusLabel, bonusUnit, formatValue, type Unit } from "./bonuses"
+import {
+  bonusLabel,
+  bonusUnit,
+  formatValue,
+  lowerIsBetter,
+  type Unit,
+} from "./bonuses"
 import { AMULETS, TOOLS } from "./gear"
 import { BEE_BY_ID, MUTATION_BY_ID } from "./hive"
 import type {
@@ -132,11 +138,26 @@ export function statUnit(stat: BeequipStat | AmuletStat): Unit {
   return bonusUnit(stat.stat, stat.op)
 }
 
+/** The stat's share is a reduction: "-3% Monster Respawn Time". */
+export const statReduces = (stat: BeequipStat | AmuletStat) =>
+  statUnit(stat) === "pct" && lowerIsBetter(statLabel(stat))
+
+/**
+ * A stat's value the way it reads: the data stores a reduction as a positive
+ * share, which the game shows with a minus.
+ */
+export function formatStatValue(stat: BeequipStat | AmuletStat, value: number) {
+  return formatValue(
+    statUnit(stat),
+    statReduces(stat) ? -Math.abs(value) : value
+  )
+}
+
 /** "+25 Convert Amount", "x1.2 Red Pollen", "Inferno". */
 export function formatStat(stat: BeequipStat | AmuletStat, value: number) {
   const unit = statUnit(stat)
   if (unit === "unlock") return `Learns ${stat.stat}`
-  return `${formatValue(unit, value)} ${statLabel(stat)}`
+  return `${formatStatValue(stat, value)} ${statLabel(stat)}`
 }
 
 const middle = (

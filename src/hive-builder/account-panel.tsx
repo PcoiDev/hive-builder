@@ -17,7 +17,6 @@ import {
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
-import { formatValue } from "./bonuses"
 import { TONE_CLASS } from "./draw"
 import { ACCESSORIES } from "./accessories"
 import {
@@ -27,6 +26,8 @@ import {
   AMULET_GROUPS,
   defaultStatValue,
   formatStat,
+  formatStatValue,
+  statReduces,
   newAmulet,
   poolCount,
   statLabel,
@@ -107,8 +108,8 @@ function rangeText(stat: AmuletStat) {
   const unit = statUnit(stat)
   if (unit === "unlock") return ""
   return stat.min === stat.max
-    ? formatValue(unit, stat.min)
-    : `${formatValue(unit, stat.min)} to ${formatValue(unit, stat.max)}`
+    ? formatStatValue(stat, stat.min)
+    : `${formatStatValue(stat, stat.min)} to ${formatStatValue(stat, stat.max)}`
 }
 
 function AmuletStats({
@@ -192,12 +193,13 @@ function AmuletStats({
                         step={stat.step}
                         onChange={(next) => setValue(index, next)}
                         label={statLabel(stat)}
+                        reduces={statReduces(stat)}
                         className={cn(value < 0 && TONE_CLASS.malus)}
                       />
                     )}
                     {on && unit !== "unlock" && stat.min === stat.max && (
                       <span className="text-xs font-medium tabular-nums">
-                        {formatValue(unit, value)}
+                        {formatStatValue(stat, value)}
                       </span>
                     )}
                   </li>

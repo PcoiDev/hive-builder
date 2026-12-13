@@ -149,7 +149,7 @@ function Tile({
   return (
     <div
       className={cn(
-        "flex flex-col gap-0.5 rounded-xl bg-foreground/3 px-3 py-2.5 ring-1 ring-foreground/5",
+        "flex flex-col items-center gap-1 rounded-xl bg-foreground/3 px-3 py-3 text-center ring-1 ring-foreground/5",
         className
       )}
     >
@@ -158,7 +158,7 @@ function Tile({
         {value}
       </span>
       {hint && (
-        <span className="text-xs text-pretty text-muted-foreground">
+        <span className="text-[0.7rem] text-pretty text-muted-foreground">
           {hint}
         </span>
       )}
@@ -217,28 +217,38 @@ function Numbers({ stats, folds }: { stats: HiveStats; folds: Folds }) {
           value={capacity.total > 0 ? big(capacity.total) : "-"}
           className="col-span-2"
           hint={
-            <span className="flex flex-col">
+            <span className="flex flex-col items-center gap-3">
               <span>{capacityHint}</span>
-              {fields.map((field) => (
-                <span
-                  key={field.color}
-                  className="inline-flex items-center gap-1.5"
-                >
-                  <Dot color={BEE_COLOR_DOT[field.color]} />
-                  {field.color} fields: {big(field.value)}
+              {/* What each field color holds, with its own bonuses. */}
+              {fields.length > 0 && (
+                <span className="flex w-full flex-wrap justify-center gap-x-8 gap-y-2 border-t border-border/50 pt-3">
+                  {fields.map((field) => (
+                    <span
+                      key={field.color}
+                      className="flex flex-col items-center gap-0.5"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Dot color={BEE_COLOR_DOT[field.color]} />
+                        {field.color} fields
+                      </span>
+                      <span className="text-sm font-semibold text-foreground tabular-nums">
+                        {big(field.value)}
+                      </span>
+                    </span>
+                  ))}
                 </span>
-              ))}
+              )}
             </span>
           }
         />
-        <div className="col-span-2 flex flex-col gap-1 rounded-xl bg-foreground/3 px-3 py-2.5 ring-1 ring-foreground/5">
+        <div className="col-span-2 flex flex-col items-center gap-2 rounded-xl bg-foreground/3 px-3 py-3 text-center ring-1 ring-foreground/5">
           <span className="text-xs text-muted-foreground">
             Pollen /s by flower color
             {tool ? `, ${tool.tool.id} included` : ""}
           </span>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid w-full grid-cols-3 gap-2">
             {COLORS.map((color) => (
-              <span key={color} className="flex flex-col">
+              <span key={color} className="flex flex-col items-center">
                 <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Dot color={BEE_COLOR_DOT[color]} />
                   {color}
@@ -630,6 +640,81 @@ export interface StatsPanelProps {
   onSelect: (slot: number) => void
 }
 
+/**
+ * The hive at a glance: four figures in one strip, each the same height,
+ * with its name on top and a small line under it (left blank where there's
+ * nothing to add, so the figures line up).
+ */
+function Summary({
+  stats,
+  size,
+  combos,
+}: {
+  stats: HiveStats
+  size: number
+  combos: number
+}) {
+  const cells: {
+    label: string
+    value: React.ReactNode
+    sub?: React.ReactNode
+  }[] = [
+    {
+      label: "Bees",
+      value: (
+        <>
+          {stats.count}
+          <span className="text-sm font-normal text-muted-foreground">
+            /{size}
+          </span>
+        </>
+      ),
+      sub: stats.count > 0 && (
+        <span className="flex gap-1.5">
+          {COLORS.map((color) => (
+            <span key={color} className="inline-flex items-center gap-0.5">
+              <Dot color={BEE_COLOR_DOT[color]} className="size-1.5" />
+              {stats.colors[color]}
+            </span>
+          ))}
+        </span>
+      ),
+    },
+    {
+      label: "Gifted",
+      value: stats.gifted,
+      sub:
+        stats.gifted > 0 &&
+        `${stats.giftedTypes} type${stats.giftedTypes === 1 ? "" : "s"}`,
+    },
+    {
+      label: "Avg level",
+      value: stats.count ? number.format(stats.averageLevel) : "-",
+    },
+    { label: "Combos", value: combos, sub: combos > 0 && "active" },
+  ]
+  return (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-foreground/10 ring-1 ring-foreground/10 @md:grid-cols-4">
+      {cells.map((cell) => (
+        <div
+          key={cell.label}
+          className="flex flex-col items-center gap-1 bg-card px-1.5 py-3 text-center"
+        >
+          <span className="text-[0.65rem] tracking-wide text-muted-foreground uppercase">
+            {cell.label}
+          </span>
+          <span className="text-2xl leading-none font-semibold tabular-nums">
+            {cell.value}
+          </span>
+          <span className="flex min-h-4 w-full items-start justify-center text-[0.65rem] text-muted-foreground tabular-nums">
+            {cell.sub}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export const StatsPanel = React.memo(function StatsPanel({
   stats,
   size,
@@ -654,32 +739,7 @@ export const StatsPanel = React.memo(function StatsPanel({
           {anyOpen ? "Collapse all" : "Expand all"}
         </Button>
       </div>
-      <div className="grid grid-cols-2 gap-2 @md:grid-cols-4">
-        <Tile
-          label="Bees"
-          value={`${stats.count}/${size}`}
-          hint={
-            <span className="inline-flex gap-2">
-              {COLORS.map((color) => (
-                <span key={color} className="inline-flex items-center gap-1">
-                  <Dot color={BEE_COLOR_DOT[color]} />
-                  {stats.colors[color]}
-                </span>
-              ))}
-            </span>
-          }
-        />
-        <Tile
-          label="Gifted"
-          value={stats.gifted}
-          hint={`${stats.giftedTypes} types`}
-        />
-        <Tile
-          label="Avg level"
-          value={stats.count ? number.format(stats.averageLevel) : "-"}
-        />
-        <Tile label="Combos" value={uniqueCount} />
-      </div>
+      <Summary stats={stats} size={size} combos={uniqueCount} />
 
       <Numbers stats={stats} folds={folds} />
 

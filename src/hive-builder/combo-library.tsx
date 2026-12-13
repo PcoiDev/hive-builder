@@ -390,7 +390,7 @@ function ComboLibrary({
       ) : (
         <ul
           ref={listRef}
-          className="-mx-1 flex flex-col gap-1.5 overflow-y-auto px-1 py-1 lg:min-h-0 lg:flex-1"
+          className="-mx-1 flex max-h-[28rem] flex-col gap-1.5 overflow-y-auto px-1 py-1 lg:max-h-none lg:min-h-0 lg:flex-1"
         >
           {shown.map((combo) => (
             <ComboCard

@@ -85,7 +85,7 @@ const BeeTile = React.memo(function BeeTile({
         aria-pressed={armed}
         title={`${id} Bee · ${rarity}${count ? ` · ${count} in your hive` : ""}`}
         className={cn(
-          "relative flex w-full cursor-grab touch-pan-y flex-col items-center gap-0.5 rounded-lg px-0.5 pt-1 pb-0.5 ring-1 transition-colors outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing",
+          "relative flex w-full cursor-grab touch-pan-y flex-col items-center gap-0.5 rounded-lg px-0.5 pt-1 pb-1 ring-1 transition-colors outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing",
           armed
             ? "bg-foreground/10 ring-foreground/50"
             : count
@@ -214,14 +214,16 @@ function BeePalette({
       </p>
       {/* One block per rarity, so its sticky header leaves with it instead
           of piling up under the next one. */}
-      <div className="-mx-1 flex flex-col overflow-y-auto px-1 pb-1 lg:min-h-0 lg:flex-1">
+      <div className="-mx-1 flex max-h-96 flex-col overflow-y-auto px-1 pb-1 lg:max-h-none lg:min-h-0 lg:flex-1">
         {groups.map((group, index) => (
           <section key={group.rarity} aria-label={group.rarity}>
             <h3
               // One pixel above the top, so no sliver of the bees scrolling
               // under shows through when the scroll stops between pixels.
               className={cn(
-                "sticky -top-px z-10 flex items-center gap-1.5 bg-card pb-0.5 text-[0.7rem] font-medium text-muted-foreground",
+                // Over the list's side padding too, so the tiles' 1px rings
+                // scrolling under it don't peek out at its ends.
+                "sticky -top-px z-10 -mx-1 flex items-center gap-1.5 bg-card px-1 pb-1.5 text-[0.7rem] font-medium text-muted-foreground",
                 index > 0 && "pt-1.5"
               )}
             >
@@ -235,7 +237,9 @@ function BeePalette({
               </span>
               <span className="h-px flex-1 bg-border/40" />
             </h3>
-            <ul className="grid grid-cols-4 gap-1 @sm:grid-cols-5">
+            {/* py-px: the tiles' rings sit 1px outside them, and the opaque
+                sticky headers above and below would otherwise cover it. */}
+            <ul className="grid grid-cols-4 gap-1 py-px @sm:grid-cols-5">
               {group.bees.map((bee) => (
                 <BeeTile
                   key={bee.id}

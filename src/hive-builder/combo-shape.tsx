@@ -7,7 +7,7 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-import { clusterOutline } from "./draw"
+import { clusterOutline, hexPoints } from "./draw"
 import { BeeHex } from "./hex"
 import { upOf } from "./hive"
 import type { Combo } from "./types"
@@ -59,7 +59,7 @@ function ComboShape({
   className?: string
   /** Pixels per unit, so every combo draws its cells at the same size. */
   scale?: number
-  /** Indexes of cells to ring, e.g. the ones a hive is missing. */
+  /** Indexes of cells to tint red: the bees a hive lacks for it. */
   mark?: readonly number[]
 }) {
   const { cells, viewBox, width, lines } = shapeOf(combo)
@@ -80,8 +80,16 @@ function ComboShape({
             r={R}
             gifted={cell.gifted}
             mutationGroup={combo.mutation}
-            opacity={mark && !mark.includes(index) ? 0.55 : undefined}
           />
+          {mark?.includes(index) && (
+            <polygon
+              points={hexPoints(cell.x, cell.y, R * 0.97)}
+              fill="#ef4444"
+              fillOpacity={0.5}
+              stroke="#f87171"
+              strokeWidth={1.5}
+            />
+          )}
         </g>
       ))}
       {lines.map((line, index) => (
@@ -102,21 +110,6 @@ function ComboShape({
           strokeLinecap="round"
         />
       ))}
-      {mark?.map(
-        (index) =>
-          cells[index] && (
-            <circle
-              key={`m${index}`}
-              cx={cells[index].x}
-              cy={cells[index].y}
-              r={R * 0.95}
-              fill="none"
-              stroke="#fafafa"
-              strokeWidth={2}
-              strokeDasharray="4 3"
-            />
-          )
-      )}
     </svg>
   )
 }

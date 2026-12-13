@@ -38,6 +38,7 @@ import { BeequipDialog } from "./beequip-editor"
 import { MAX_LEVEL } from "./bees"
 import ComboLibrary from "./combo-library"
 import ComboShape from "./combo-shape"
+import { ComparePanel, type CompareTarget } from "./compare-panel"
 import { cleanAccount, emptyAccount, equippedProblem, overLimit } from "./equip"
 import { exportHive, importHive } from "./exchange"
 import { GroupPanel } from "./group-panel"
@@ -64,7 +65,7 @@ import HiveBoard, { type Preview } from "./hive-board"
 import { resultSummary } from "./optimize"
 import { OptimizePanel } from "./optimize-panel"
 import { BeePanel } from "./panels"
-import type { Preset } from "./presets"
+import { PRESETS, type Preset } from "./presets"
 import { PresetsPanel } from "./presets-panel"
 import { ScanDialog } from "./scan-dialog"
 import { takeScreenshot } from "./screenshot"
@@ -302,6 +303,21 @@ function Builder() {
   const [beequipSlot, setBeequipSlot] = React.useState<number | null>(null)
   const [scanning, setScanning] = React.useState(false)
   const [clipboard, setClipboard] = React.useState<Clip | null>(null)
+  // Slots pinned from the slot menu: the optimizer leaves them as they are.
+  // A pin belongs to the slot, not the bee, so moving a bee leaves it behind.
+  const [pinned, setPinned] = React.useState<ReadonlySet<number>>(
+    () => new Set()
+  )
+  const togglePin = (slots: readonly number[]) =>
+    setPinned((current) => {
+      const next = new Set(current)
+      const all = slots.every((slot) => current.has(slot))
+      for (const slot of slots) {
+        if (all) next.delete(slot)
+        else next.add(slot)
+      }
+      return next
+    })
   // The slot under the pointer, for pasting where the pointer is. A ref, so
   // moving over the hive doesn't re-render it.
   const hoverRef = React.useRef<number | null>(null)
@@ -387,13 +403,47 @@ function Builder() {
     resetOptimizer()
   }, [history.present, size, account, resetOptimizer])
   const optimized =
-    optimizer.state.status === "done" &&
-    optimizer.state.result.changed.length > 0
-      ? optimizer.state.result
+    optimizer.state.status === "done"
+      ? (optimizer.state.outcome.proposals[optimizer.state.picked] ?? null)
       : null
   const optimizedGoal =
     optimizer.state.status === "done" ? optimizer.state.settings.goal : "combos"
   const shownHive = optimized ? optimized.hive : hive
+
+  // What the stats tab can compare the hive with: the optimizer's proposal
+  // while it's shown, the saved hives and the presets.
+  const [compareId, setCompareId] = React.useState<string | null>(null)
+  const compareTargets = React.useMemo(() => {
+    const targets: CompareTarget[] = []
+    if (optimized)
+      targets.push({
+        id: "proposal",
+        label: "Optimizer proposal",
+        group: "Optimizer",
+        hive: optimized.hive,
+        size,
+      })
+    for (const entry of saved) {
+      const decoded = decodeHive(entry.hive)
+      if (decoded)
+        targets.push({
+          id: `saved:${entry.name}`,
+          label: entry.name,
+          group: "Saved hives",
+          hive: decoded,
+          size: clampSize(entry.slots ?? SLOT_COUNT),
+        })
+    }
+    for (const preset of PRESETS)
+      targets.push({
+        id: `preset:${preset.id}`,
+        label: preset.name,
+        group: "Presets",
+        hive: preset.hive,
+        size: preset.size,
+      })
+    return targets
+  }, [optimized, saved, size])
   const shownActive = React.useMemo(
     () => (optimized ? findCombos(optimized.hive, size).active : active),
     [optimized, active, size]
@@ -706,7 +756,7 @@ function Builder() {
 
   const runOptimizer = useStable(() => {
     setHighlight(null)
-    optimizer.run(hive, size, account, selection)
+    optimizer.run(hive, size, account, selection, pinned)
   })
   const applyOptimized = useStable(() => {
     if (!optimized) return
@@ -1102,8 +1152,9 @@ function Builder() {
           </div>
         </motion.div>
 
-        {/* Hive */}
-        <motion.div variants={item}>
+        {/* Hive. On a phone it comes first, above the bee list, and the
+            credits come last. */}
+        <motion.div variants={item} className="order-first lg:order-none">
           <div className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
             <div className="flex items-center gap-1">
               <Button
@@ -1202,6 +1253,9 @@ function Builder() {
                 <Wand2 className="size-3.5 shrink-0 text-emerald-500" />
                 <span className="min-w-0 flex-1 truncate">
                   Preview · {resultSummary(optimized, optimizedGoal)}
+                  {optimizer.state.status === "done" &&
+                    optimizer.state.outcome.proposals.length > 1 &&
+                    ` · option ${optimizer.state.picked + 1} of ${optimizer.state.outcome.proposals.length}`}
                 </span>
                 <Button size="xs" onClick={applyOptimized}>
                   Apply
@@ -1228,6 +1282,7 @@ function Builder() {
                 preview={preview}
                 armed={armed !== null}
                 beequipIssues={beequipIssues}
+                pinned={pinned}
                 onSlotPointerDown={onSlotPointerDown}
                 onSlotContextMenu={onSlotContextMenu}
                 onSlotClick={onSlotClick}
@@ -1341,7 +1396,9 @@ function Builder() {
                 <TabsTrigger value="account">Account</TabsTrigger>
                 <TabsTrigger value="optimize">Optimize</TabsTrigger>
               </TabsList>
-              <div className="@container lg:min-h-0 lg:flex-1 lg:overflow-x-hidden lg:overflow-y-auto lg:pr-1">
+              {/* The negative margins give the rings of the buttons at the
+                  edges room to show: a scroller clips what sticks out. */}
+              <div className="@container lg:-mx-1 lg:-my-1 lg:min-h-0 lg:flex-1 lg:overflow-x-hidden lg:overflow-y-auto lg:py-1 lg:pr-2 lg:pl-1">
                 <TabsContent value="bee">
                   {selection.length > 1 ? (
                     <GroupPanel
@@ -1359,6 +1416,7 @@ function Builder() {
                       bee={selectedBee}
                       stats={selected === null ? null : stats.perBee[selected]}
                       combos={active}
+                      near={near}
                       beequipProblem={
                         selectedBee
                           ? equippedProblem(selectedBee, overLimit(hive))
@@ -1374,7 +1432,15 @@ function Builder() {
                     />
                   )}
                 </TabsContent>
-                <TabsContent value="stats">
+                <TabsContent value="stats" className="flex flex-col gap-6">
+                  <ComparePanel
+                    stats={stats}
+                    combos={uniqueActive}
+                    account={account}
+                    targets={compareTargets}
+                    value={compareId}
+                    onChange={setCompareId}
+                  />
                   <StatsPanel
                     stats={stats}
                     size={size}
@@ -1393,7 +1459,13 @@ function Builder() {
                     state={optimizer.state}
                     selectionCount={selection.length}
                     beeCount={stats.count}
+                    size={size}
+                    pinnedCount={
+                      [...pinned].filter((slot) => slot < size).length
+                    }
+                    onUnpinAll={() => setPinned(new Set())}
                     onRun={runOptimizer}
+                    onPick={optimizer.pick}
                     onStop={optimizer.reset}
                     onApply={applyOptimized}
                     onDiscard={optimizer.reset}
@@ -1407,7 +1479,7 @@ function Builder() {
         {/* Credits, under the hive */}
         <motion.div
           variants={item}
-          className="-mt-1 flex flex-col gap-1 lg:col-start-2"
+          className="order-last -mt-1 flex flex-col gap-1 lg:order-none lg:col-start-2"
         >
           <p className="px-1 text-center text-xs text-pretty text-muted-foreground/70">
             A fan-made tool, not affiliated with Onett or Roblox Corporation.
@@ -1458,6 +1530,8 @@ function Builder() {
           }
           onEdit={(edit) => editSlots(menuSlots, edit)}
           onRemove={() => removeSlots(menuSlots)}
+          pinned={menuSlots.every((slot) => pinned.has(slot))}
+          onTogglePin={() => togglePin(menuSlots)}
           onSelectSame={() => {
             const id = hive[menu.slot]?.bee
             setSelection(

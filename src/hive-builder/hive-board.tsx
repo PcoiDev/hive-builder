@@ -154,6 +154,37 @@ const SlotBadges = React.memo(function SlotBadges({
   )
 })
 
+/**
+ * A padlock on a pinned slot, on the cell's right edge, where no other badge
+ * sits (the mutation is on the left, the star and beequip at the top, the
+ * level at the bottom).
+ */
+function PinBadge({ slot }: { slot: number }) {
+  const { x, y } = CENTERS[slot]
+  const cx = x + R * 0.62
+  const s = R * 0.1
+  return (
+    <g data-screenshot-skip>
+      <circle cx={cx} cy={y} r={R * 0.21} fill="#18181b" />
+      {/* The shackle, then the body. */}
+      <path
+        d={`M ${cx - s} ${y} v ${-s * 0.6} a ${s} ${s} 0 0 1 ${2 * s} 0 v ${s * 0.6}`}
+        fill="none"
+        stroke="#fbbf24"
+        strokeWidth={R * 0.045}
+      />
+      <rect
+        x={cx - s * 1.4}
+        y={y - s * 0.1}
+        width={s * 2.8}
+        height={s * 2}
+        rx={s * 0.35}
+        fill="#fbbf24"
+      />
+    </g>
+  )
+}
+
 /** A combo's outline segments: a dark band under its color. */
 function OutlineLines({
   lines,
@@ -223,6 +254,8 @@ export interface HiveBoardProps {
   armed: boolean
   /** Slots whose beequip doesn't count. */
   beequipIssues: ReadonlySet<number>
+  /** Slots pinned for the optimizer: a padlock on each. */
+  pinned: ReadonlySet<number>
   onSlotPointerDown: (event: React.PointerEvent, slot: number) => void
   onSlotContextMenu: (event: React.MouseEvent, slot: number) => void
   onSlotClick: (event: React.MouseEvent, slot: number) => void
@@ -239,6 +272,7 @@ function HiveBoard({
   preview,
   armed,
   beequipIssues,
+  pinned,
   onSlotPointerDown,
   onSlotContextMenu,
   onSlotClick,
@@ -399,6 +433,9 @@ function HiveBoard({
               strokeLinecap="round"
             />
           ))}
+        {[...pinned].map((slot) =>
+          slot < size ? <PinBadge key={`pin${slot}`} slot={slot} /> : null
+        )}
         {/* Selection: a white ring on a dark band, so it reads over any
             combo outline; with several bees selected each also gets a
             light veil. */}

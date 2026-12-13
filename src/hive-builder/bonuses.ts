@@ -90,6 +90,9 @@ const FLAT_TYPES = new Set([
 /** Stats where less is better: a reduction reads as a minus. */
 const LOWER_IS_BETTER = new Set(["Monster Respawn Time"])
 
+/** A stat where less is better, whose share reads with a minus. */
+export const lowerIsBetter = (label: string) => LOWER_IS_BETTER.has(label)
+
 const spaced = (type: string) => type.replace(/([a-z])([A-Z])/g, "$1 $2")
 
 const colorName = (color: string) => (color === "Colorless" ? "White" : color)

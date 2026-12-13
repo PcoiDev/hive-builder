@@ -20,7 +20,10 @@ import {
   MUTATION_BY_ID,
   mutationRange,
   type ActiveCombo,
+  type NearCombo,
 } from "./hive"
+import ComboShape from "./combo-shape"
+import { tintName } from "./draw"
 import { ComboRow, Empty, Row, Section } from "./panel-parts"
 import type { HiveStats } from "./stats"
 import type { HiveBee } from "./types"
@@ -43,22 +46,27 @@ function PollenRow({
   values: Record<"White" | "Red" | "Blue", number>
 }) {
   return (
-    <div className="rounded-xl bg-foreground/3 px-3 py-2 ring-1 ring-foreground/5">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
+    <div className="flex flex-col gap-2.5 rounded-xl bg-foreground/3 px-3 py-3 ring-1 ring-foreground/5">
+      <div className="text-center text-xs">
         <span className="font-medium">{label}</span>
-        <span className="text-muted-foreground">{hint}</span>
+        <span className="block text-[0.65rem] text-muted-foreground opacity-70">
+          {hint}
+        </span>
       </div>
-      <dl className="mt-1 grid grid-cols-3 gap-2">
+      <dl className="flex flex-col gap-1.5">
         {(["White", "Red", "Blue"] as const).map((color) => (
-          <div key={color}>
-            <dt className="flex items-center gap-1 text-[0.7rem] text-muted-foreground">
+          <div
+            key={color}
+            className="flex items-baseline justify-between gap-2"
+          >
+            <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span
-                className="size-1.5 rounded-full"
+                className="size-2 rounded-full"
                 style={{ background: BEE_COLOR_DOT[color] }}
               />
               {color}
             </dt>
-            <dd className="font-semibold tabular-nums">
+            <dd className="text-base font-semibold tabular-nums">
               {whole.format(values[color])}
             </dd>
           </div>
@@ -73,6 +81,8 @@ export interface BeePanelProps {
   bee: HiveBee | null
   stats: HiveStats["perBee"][number]
   combos: ActiveCombo[]
+  /** Combos a bee or two away, to show which of this bee's are close. */
+  near: NearCombo[]
   /** Why the bee's beequip doesn't count, if it doesn't. */
   beequipProblem: string | null
   onChange: (bee: HiveBee) => void
@@ -91,6 +101,7 @@ export const BeePanel = React.memo(function BeePanel({
   bee,
   stats,
   combos,
+  near,
   beequipProblem,
   onChange,
   onOpenBeequip,
@@ -121,8 +132,23 @@ export const BeePanel = React.memo(function BeePanel({
     })
   }
   const inCombos = combos.filter((entry) => entry.slots.includes(slot))
+  // How far the hive is from each combo: 0 when it's built somewhere,
+  // otherwise the fewest bees still missing in a close attempt.
+  const closeness = new Map<string, number>()
+  for (const entry of near) {
+    const missing = entry.missing.length
+    const known = closeness.get(entry.combo.id)
+    if (known === undefined || missing < known) {
+      closeness.set(entry.combo.id, missing)
+    }
+  }
+  for (const entry of combos) closeness.set(entry.combo.id, 0)
+  // Built combos first, then the closest ones, then the rest.
   const withThisBee = COMBOS.filter((combo) =>
     combo.slots.some((cell) => cell.bee === bee.bee)
+  ).sort(
+    (a, b) =>
+      (closeness.get(a.id) ?? Infinity) - (closeness.get(b.id) ?? Infinity)
   )
 
   return (
@@ -276,16 +302,18 @@ export const BeePanel = React.memo(function BeePanel({
 
       {stats && (
         <div className="flex flex-col gap-2">
-          <PollenRow
-            label="Gather"
-            hint={`per trip, every ${info.gatherTime}s`}
-            values={stats.gather}
-          />
-          <PollenRow
-            label="Pollen /s"
-            hint="with the hive's pollen bonuses"
-            values={stats.pollenPerSec}
-          />
+          <div className="grid grid-cols-2 gap-2">
+            <PollenRow
+              label="Gather"
+              hint={`per trip, every ${info.gatherTime}s`}
+              values={stats.gather}
+            />
+            <PollenRow
+              label="Pollen /s"
+              hint="with the hive's bonuses"
+              values={stats.pollenPerSec}
+            />
+          </div>
           <dl className="grid grid-cols-3 gap-2 text-center text-sm">
             {[
               {
@@ -373,21 +401,39 @@ export const BeePanel = React.memo(function BeePanel({
         {withThisBee.length === 0 ? (
           <p className="text-sm text-muted-foreground">None yet.</p>
         ) : (
-          <p className="text-sm text-pretty text-muted-foreground">
-            {withThisBee.map((combo, index) => (
-              <React.Fragment key={combo.id}>
-                {index > 0 && ", "}
-                <button
-                  type="button"
-                  onClick={() => onShowCombo(combo.id)}
-                  className="underline-offset-2 hover:text-foreground hover:underline"
-                >
-                  {combo.name}
-                </button>
-              </React.Fragment>
-            ))}
-            .
-          </p>
+          <ul className="flex flex-col gap-1">
+            {withThisBee.map((combo) => {
+              const missing = closeness.get(combo.id)
+              return (
+                <li key={combo.id}>
+                  <button
+                    type="button"
+                    onClick={() => onShowCombo(combo.id)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left text-sm hover:bg-foreground/5"
+                  >
+                    <span className="flex h-7 w-9 shrink-0 items-center justify-center">
+                      <ComboShape combo={combo} className="max-h-7 max-w-9" />
+                    </span>
+                    <span
+                      className="min-w-0 flex-1 truncate font-medium"
+                      style={{ color: tintName(combo.color) }}
+                    >
+                      {combo.name}
+                    </span>
+                    {missing === 0 ? (
+                      <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 text-[0.65rem] text-emerald-600 dark:text-emerald-400">
+                        Active
+                      </span>
+                    ) : missing !== undefined ? (
+                      <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 text-[0.65rem] text-amber-700 dark:text-amber-300">
+                        {missing} away
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
         )}
       </Section>
     </div>
