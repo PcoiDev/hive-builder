@@ -92,6 +92,30 @@ export function placeCombo(
   })
 }
 
+/**
+ * Where `slot` lands when the cell `from` is moved onto `to`, the whole
+ * group sliding with it the way `placeCombo` slides a combo; null when it
+ * falls off the hive or past the unlocked slots. Used to paste copied bees
+ * in the shape they were copied in.
+ */
+export function shiftSlot(
+  slot: number,
+  from: number,
+  to: number,
+  size = SLOT_COUNT
+): number | null {
+  const a = cellOf(from)
+  const b = cellOf(to)
+  const cell = cellOf(slot)
+  const c = cell.c + b.c - a.c
+  const up = upOf(cell.c, cell.r) + upOf(b.c, b.r) - upOf(a.c, a.r)
+  const r = c % 2 === 0 ? (up - 1) / 2 : up / 2
+  if (c < 1 || c > COLS || r < 1 || r > ROWS || !Number.isInteger(r))
+    return null
+  const placed = slotOf(c, r)
+  return placed < size ? placed : null
+}
+
 // ---------------------------------------------------------------------------
 // Editing. Event bees are one of a kind: placing one takes it off the slot
 // it was on.

@@ -2,7 +2,7 @@
 // then tap slots. A bee already in the hive is green with its count, and a
 // star marks one that's gifted there.
 
-import { Search, Star } from "lucide-react"
+import { Search } from "lucide-react"
 import * as React from "react"
 
 import { Input } from "@/components/ui/input"
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 
 import { BEES, MAX_LEVEL } from "./bees"
 import { RARITY_COLORS } from "./draw"
-import { BeeHex } from "./hex"
+import { BeeHex, GiftedStarIcon } from "./hex"
 import type { Rarity } from "./types"
 
 const RARITIES: Rarity[] = [
@@ -108,7 +108,7 @@ const BeeTile = React.memo(function BeeTile({
         </span>
         {count > 0 && (
           <span className="absolute top-0 right-0.5 flex items-center gap-0.5 rounded-full bg-emerald-500 px-1 text-[0.6rem] leading-4 font-semibold text-white tabular-nums">
-            {giftedInHive && <Star className="size-2.5 fill-current" />}
+            {giftedInHive && <GiftedStarIcon className="size-3" />}
             {count}
           </span>
         )}
@@ -149,7 +149,7 @@ function BeePalette({
   })
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 lg:h-full lg:min-h-0">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -212,12 +212,18 @@ function BeePalette({
       <p className="text-xs text-pretty text-muted-foreground">
         Drag a bee in, or tap it then a slot. Green: in your hive.
       </p>
-      <ul className="-mx-1 grid grid-cols-4 gap-1 overflow-y-auto px-1 py-1 lg:max-h-[30rem] @sm:grid-cols-5">
-        {groups.map((group) => (
-          <React.Fragment key={group.rarity}>
-            <li
-              role="presentation"
-              className="sticky top-0 z-10 col-span-full flex items-center gap-2 bg-card pt-2 pb-1 text-xs font-medium text-muted-foreground first:pt-0"
+      {/* One block per rarity, so its sticky header leaves with it instead
+          of piling up under the next one. */}
+      <div className="-mx-1 flex flex-col overflow-y-auto px-1 pb-1 lg:min-h-0 lg:flex-1">
+        {groups.map((group, index) => (
+          <section key={group.rarity} aria-label={group.rarity}>
+            <h3
+              // One pixel above the top, so no sliver of the bees scrolling
+              // under shows through when the scroll stops between pixels.
+              className={cn(
+                "sticky -top-px z-10 flex items-center gap-1.5 bg-card pb-0.5 text-[0.7rem] font-medium text-muted-foreground",
+                index > 0 && "pt-1.5"
+              )}
             >
               <span
                 className="size-1.5 rounded-full"
@@ -227,29 +233,31 @@ function BeePalette({
               <span className="tabular-nums opacity-60">
                 {group.bees.length}
               </span>
-              <span className="h-px flex-1 bg-border/70" />
-            </li>
-            {group.bees.map((bee) => (
-              <BeeTile
-                key={bee.id}
-                id={bee.id}
-                rarity={bee.rarity}
-                gifted={defaults.gifted}
-                count={inHive.get(bee.id)?.count ?? 0}
-                giftedInHive={inHive.get(bee.id)?.gifted ?? false}
-                armed={armed === bee.id}
-                onPointerDown={onPointerDown}
-                onArm={onArm}
-              />
-            ))}
-          </React.Fragment>
+              <span className="h-px flex-1 bg-border/40" />
+            </h3>
+            <ul className="grid grid-cols-4 gap-1 @sm:grid-cols-5">
+              {group.bees.map((bee) => (
+                <BeeTile
+                  key={bee.id}
+                  id={bee.id}
+                  rarity={bee.rarity}
+                  gifted={defaults.gifted}
+                  count={inHive.get(bee.id)?.count ?? 0}
+                  giftedInHive={inHive.get(bee.id)?.gifted ?? false}
+                  armed={armed === bee.id}
+                  onPointerDown={onPointerDown}
+                  onArm={onArm}
+                />
+              ))}
+            </ul>
+          </section>
         ))}
         {groups.length === 0 && (
-          <li className="col-span-full py-4 text-center text-sm text-muted-foreground">
+          <p className="py-4 text-center text-sm text-muted-foreground">
             No bee matches.
-          </li>
+          </p>
         )}
-      </ul>
+      </div>
     </div>
   )
 }

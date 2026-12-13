@@ -1,5 +1,6 @@
 // How a bee is drawn: a hexagon in its rarity's color with its face on top,
-// a star when gifted, a dot in the mutation's color, its beequip, its level.
+// a star when gifted, a radiation mark in the mutation's color, its beequip,
+// its level.
 // Shared by the hive, the bee list and the combo cards, all plain SVG.
 
 import * as React from "react"
@@ -9,6 +10,7 @@ import {
   faceUrl,
   hexPoints,
   MUTATION_COLORS,
+  radiationPath,
   RARITY_COLORS,
   starPoints,
 } from "./draw"
@@ -21,7 +23,7 @@ import { BEE_BY_ID, MUTATION_BY_ID } from "./hive"
 // keeps working when the hive is drawn into a screenshot, a CSS mask
 // wouldn't).
 
-/** The tint filters, once for every SVG on the page. */
+/** The tint filters and the star's gradient, once for every SVG on the page. */
 export function FaceFilters() {
   return (
     <svg
@@ -32,6 +34,11 @@ export function FaceFilters() {
       data-face-filters
     >
       <defs>
+        <linearGradient id="gifted-star" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff3a3" />
+          <stop offset="0.45" stopColor="#ffd509" />
+          <stop offset="1" stopColor="#f59e0b" />
+        </linearGradient>
         {Object.entries(FACE_TINTS).map(([tint, color]) =>
           color ? (
             <filter
@@ -123,18 +130,15 @@ export const BeeHex = React.memo(function BeeHex({
   const badges = (
     <>
       {gifted && (
-        <polygon
-          points={starPoints(cx + r * 0.4, cy - r * 0.5, r * 0.24, r * 0.11)}
-          fill="#ffd509"
-          stroke="#5c4d10"
-          strokeWidth={r * 0.05}
-          strokeLinejoin="round"
-        />
+        <GiftedStar cx={cx + r * 0.36} cy={cy - r * 0.5} r={r * 0.19} />
       )}
       {mutationColor && (
         <g>
-          <circle cx={cx - r * 0.62} cy={cy} r={r * 0.17} fill="#18181b" />
-          <circle cx={cx - r * 0.62} cy={cy} r={r * 0.1} fill={mutationColor} />
+          <circle cx={cx - r * 0.62} cy={cy} r={r * 0.2} fill="#18181b" />
+          <path
+            d={radiationPath(cx - r * 0.62, cy, r * 0.16)}
+            fill={mutationColor}
+          />
         </g>
       )}
       {beequip && (
@@ -180,6 +184,83 @@ export const BeeHex = React.memo(function BeeHex({
     </g>
   )
 })
+
+/** A plump gold star with a dark rim and a highlight, for gifted bees. */
+export function GiftedStar({
+  cx,
+  cy,
+  r,
+}: {
+  cx: number
+  cy: number
+  r: number
+}) {
+  const points = starPoints(cx, cy + r * 0.06, r, r * 0.5)
+  return (
+    <g>
+      <polygon
+        points={points}
+        fill="#4a3305"
+        stroke="#4a3305"
+        strokeWidth={r * 0.34}
+        strokeLinejoin="round"
+      />
+      <polygon
+        points={points}
+        fill="url(#gifted-star)"
+        stroke="url(#gifted-star)"
+        strokeWidth={r * 0.1}
+        strokeLinejoin="round"
+      />
+      <ellipse
+        cx={cx - r * 0.18}
+        cy={cy - r * 0.12}
+        rx={r * 0.16}
+        ry={r * 0.09}
+        fill="#fffbe6"
+        opacity={0.75}
+        transform={`rotate(-30 ${cx - r * 0.18} ${cy - r * 0.12})`}
+      />
+    </g>
+  )
+}
+
+/** The gifted star as an inline icon, for buttons and labels. */
+export function GiftedStarIcon({
+  className,
+  label,
+}: {
+  className?: string
+  label?: string
+}) {
+  return (
+    <svg
+      viewBox="-10 -10 20 20"
+      className={className}
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      <GiftedStar cx={0} cy={0} r={8.2} />
+    </svg>
+  )
+}
+
+/** The radiation mark of a mutation, as an inline icon in its color. */
+export function MutationIcon({
+  group,
+  className,
+}: {
+  group: string
+  className?: string
+}) {
+  return (
+    <svg viewBox="-10 -10 20 20" className={className} aria-hidden>
+      <circle r={10} fill="#18181b" />
+      <path d={radiationPath(0, 0, 8)} fill={MUTATION_COLORS[group]} />
+    </svg>
+  )
+}
 
 function BeequipBadge({
   id,

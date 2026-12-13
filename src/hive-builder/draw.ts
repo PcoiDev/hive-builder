@@ -66,15 +66,27 @@ export function starPoints(
 /**
  * The outline around a group of cells, drawn on the edges no other cell of
  * the group touches. Cells are given in doubled coordinates (column, up).
+ * With `inset`, the outline is pulled that far into the group, corners
+ * mitred, so outlines of combos that share or border cells sit side by side
+ * instead of on top of each other. With `keep`, only the edges of the cells
+ * it accepts (by index) are returned, still shaped by the whole group.
  */
 export function clusterOutline(
   cells: { c: number; up: number; x: number; y: number }[],
-  r: number
+  r: number,
+  inset = 0,
+  keep?: (cell: number) => boolean
 ) {
   const taken = new Set(cells.map((cell) => `${cell.c},${cell.up}`))
   const apothem = (r * Math.sqrt(3)) / 2
-  const lines: { x1: number; y1: number; x2: number; y2: number }[] = []
-  for (const cell of cells) {
+  const edges: {
+    cell: number
+    a: { x: number; y: number }
+    b: { x: number; y: number }
+    nx: number
+    ny: number
+  }[] = []
+  cells.forEach((cell, index) => {
     for (const edge of EDGES) {
       if (taken.has(`${cell.c + edge.dc},${cell.up + edge.du}`)) continue
       const a = (edge.angle * Math.PI) / 180
@@ -83,10 +95,70 @@ export function clusterOutline(
       const my = cell.y - Math.sin(a) * apothem
       const tx = -Math.sin(a) * (r / 2)
       const ty = -Math.cos(a) * (r / 2)
-      lines.push({ x1: mx - tx, y1: my - ty, x2: mx + tx, y2: my + ty })
+      edges.push({
+        cell: index,
+        a: { x: mx - tx, y: my - ty },
+        b: { x: mx + tx, y: my + ty },
+        // Inward: from the edge toward its cell's center.
+        nx: -Math.cos(a),
+        ny: Math.sin(a),
+      })
+    }
+  })
+  const kept = keep ? edges.filter((edge) => keep(edge.cell)) : edges
+  if (inset === 0)
+    return kept.map(({ a, b }) => ({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }))
+
+  // Every corner of the outline joins exactly two edges (on a hex grid two
+  // of the three cells at a corner always touch). The inset corner is the
+  // miter of their two inward normals.
+  const key = (p: { x: number; y: number }) =>
+    `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`
+  const normals = new Map<string, { x: number; y: number }[]>()
+  for (const edge of edges) {
+    for (const p of [edge.a, edge.b]) {
+      const list = normals.get(key(p)) ?? []
+      list.push({ x: edge.nx, y: edge.ny })
+      normals.set(key(p), list)
     }
   }
-  return lines
+  const move = (p: { x: number; y: number }) => {
+    const [n, m = n] = normals.get(key(p))!
+    const scale = inset / (1 + n.x * m.x + n.y * m.y)
+    return { x: p.x + (n.x + m.x) * scale, y: p.y + (n.y + m.y) * scale }
+  }
+  return kept.map(({ a, b }) => {
+    const p = move(a)
+    const q = move(b)
+    return { x1: p.x, y1: p.y, x2: q.x, y2: q.y }
+  })
+}
+
+/**
+ * The radiation trefoil that marks a mutation: three blades around a dot,
+ * as one path, for a symbol of radius `r` centered on (cx, cy).
+ */
+export function radiationPath(cx: number, cy: number, r: number) {
+  const inner = r * 0.3
+  const point = (radius: number, deg: number) => {
+    const a = (deg * Math.PI) / 180
+    return `${(cx + radius * Math.cos(a)).toFixed(2)},${(cy + radius * Math.sin(a)).toFixed(2)}`
+  }
+  // Blades down, upper left and upper right (y points down), 60° wide.
+  const blades = [90, 210, 330].map((mid) => {
+    const from = mid - 30
+    const to = mid + 30
+    return (
+      `M${point(inner, from)} L${point(r, from)} ` +
+      `A${r},${r} 0 0 1 ${point(r, to)} L${point(inner, to)} ` +
+      `A${inner},${inner} 0 0 0 ${point(inner, from)} Z`
+    )
+  })
+  const dot = r * 0.18
+  return (
+    blades.join(" ") +
+    ` M${(cx - dot).toFixed(2)},${cy.toFixed(2)} a${dot},${dot} 0 1 0 ${(dot * 2).toFixed(2)},0 a${dot},${dot} 0 1 0 ${(-dot * 2).toFixed(2)},0 Z`
+  )
 }
 
 export const TONE_CLASS = {

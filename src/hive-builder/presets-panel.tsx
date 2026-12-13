@@ -143,7 +143,7 @@ export function PresetsPanel({ onLoad }: { onLoad: (preset: Preset) => void }) {
     : PRESETS
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 lg:h-full lg:min-h-0">
       {PRESETS.length > 0 && (
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -165,7 +165,7 @@ export function PresetsPanel({ onLoad }: { onLoad: (preset: Preset) => void }) {
           No preset matches.
         </p>
       ) : (
-        <ul className="-mr-2 flex max-h-[34rem] flex-col gap-2 overflow-y-auto pr-2">
+        <ul className="-mr-2 flex max-h-[34rem] flex-col gap-2 overflow-y-auto pr-2 lg:max-h-none lg:min-h-0 lg:flex-1">
           {shown.map((preset) => (
             <PresetCard key={preset.id} preset={preset} onLoad={onLoad} />
           ))}

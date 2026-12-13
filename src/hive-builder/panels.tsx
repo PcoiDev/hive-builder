@@ -11,8 +11,8 @@ import { Switch } from "@/components/ui/switch"
 import { BeequipSummary } from "./beequip-editor"
 import { MAX_LEVEL, MUTATIONS } from "./bees"
 import { COMBOS } from "./combos"
-import { BEE_COLOR_DOT, MUTATION_COLORS, RARITY_COLORS } from "./draw"
-import { BeeHex } from "./hex"
+import { BEE_COLOR_DOT, RARITY_COLORS } from "./draw"
+import { BeeHex, MutationIcon } from "./hex"
 import {
   BEE_BY_ID,
   clampMutationValue,
@@ -32,6 +32,42 @@ const fmt = (n: number) => (n === Infinity ? "∞" : number.format(n))
 // ---------------------------------------------------------------------------
 // Bee
 
+/** One figure per pollen color, each under its color's name. */
+function PollenRow({
+  label,
+  hint,
+  values,
+}: {
+  label: string
+  hint: string
+  values: Record<"White" | "Red" | "Blue", number>
+}) {
+  return (
+    <div className="rounded-xl bg-foreground/3 px-3 py-2 ring-1 ring-foreground/5">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground">{hint}</span>
+      </div>
+      <dl className="mt-1 grid grid-cols-3 gap-2">
+        {(["White", "Red", "Blue"] as const).map((color) => (
+          <div key={color}>
+            <dt className="flex items-center gap-1 text-[0.7rem] text-muted-foreground">
+              <span
+                className="size-1.5 rounded-full"
+                style={{ background: BEE_COLOR_DOT[color] }}
+              />
+              {color}
+            </dt>
+            <dd className="font-semibold tabular-nums">
+              {whole.format(values[color])}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
 export interface BeePanelProps {
   slot: number | null
   bee: HiveBee | null
@@ -46,6 +82,8 @@ export interface BeePanelProps {
   onClose: () => void
   onHighlight: (slots: number[] | null) => void
   onFilterCombos: (query: string) => void
+  /** Opens the combos tab on this combo. */
+  onShowCombo: (combo: string) => void
 }
 
 export const BeePanel = React.memo(function BeePanel({
@@ -60,6 +98,7 @@ export const BeePanel = React.memo(function BeePanel({
   onClose,
   onHighlight,
   onFilterCombos,
+  onShowCombo,
 }: BeePanelProps) {
   if (slot === null) return <Empty>Tap a bee in the hive to edit it.</Empty>
   if (!bee) return <Empty>Slot {slot + 1} is empty.</Empty>
@@ -199,10 +238,7 @@ export const BeePanel = React.memo(function BeePanel({
         </NativeSelect>
         {mutation && range && bee.mutation && (
           <div className="flex items-center gap-3 px-1">
-            <span
-              className="size-2.5 shrink-0 rounded-full"
-              style={{ background: MUTATION_COLORS[mutation.group] }}
-            />
+            <MutationIcon group={mutation.group} className="size-4 shrink-0" />
             <input
               type="range"
               min={range.min}
@@ -239,41 +275,55 @@ export const BeePanel = React.memo(function BeePanel({
       </Section>
 
       {stats && (
-        <dl className="grid grid-cols-2 gap-2 text-center text-sm @md:grid-cols-3">
-          {[
-            {
-              label: "gather",
-              value: `${whole.format(stats.gather.White)} · ${whole.format(stats.gather.Red)} · ${whole.format(stats.gather.Blue)}`,
-              hint: `white · red · blue, every ${info.gatherTime}s`,
-            },
-            {
-              label: "pollen /s",
-              value: `${whole.format(stats.pollenPerSec.White)} · ${whole.format(stats.pollenPerSec.Red)} · ${whole.format(stats.pollenPerSec.Blue)}`,
-              hint: "white · red · blue, with the hive's pollen bonuses",
-            },
-            {
-              label: "convert",
-              value: whole.format(stats.convert),
-              hint: `every ${info.convertTime}s`,
-            },
-            { label: "attack", value: fmt(stats.attack) },
-            { label: "energy", value: fmt(stats.energy) },
-            { label: "speed", value: fmt(stats.speed) },
-            {
-              label: "crit · instant",
-              value: `${Math.round(stats.critChance * 100)}% · ${Math.round(stats.instant * 100)}%`,
-            },
-          ].map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-xl bg-foreground/3 px-2 py-2 ring-1 ring-foreground/5"
-              title={stat.hint}
-            >
-              <dd className="font-semibold tabular-nums">{stat.value}</dd>
-              <dt className="text-xs text-muted-foreground">{stat.label}</dt>
-            </div>
-          ))}
-        </dl>
+        <div className="flex flex-col gap-2">
+          <PollenRow
+            label="Gather"
+            hint={`per trip, every ${info.gatherTime}s`}
+            values={stats.gather}
+          />
+          <PollenRow
+            label="Pollen /s"
+            hint="with the hive's pollen bonuses"
+            values={stats.pollenPerSec}
+          />
+          <dl className="grid grid-cols-3 gap-2 text-center text-sm">
+            {[
+              {
+                label: "Convert",
+                value: whole.format(stats.convert),
+                hint: `every ${info.convertTime}s`,
+              },
+              { label: "Attack", value: fmt(stats.attack) },
+              { label: "Energy", value: fmt(stats.energy) },
+              { label: "Speed", value: fmt(stats.speed) },
+              {
+                label: "Crit chance",
+                value: `${Math.round(stats.critChance * 100)}%`,
+              },
+              {
+                label: "Instant conv.",
+                value: `${Math.round(stats.instant * 100)}%`,
+                hint: "instant conversion",
+              },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="flex flex-col items-center justify-center rounded-xl bg-foreground/3 px-2 py-2 ring-1 ring-foreground/5"
+                title={stat.hint}
+              >
+                <dd className="font-semibold tabular-nums">{stat.value}</dd>
+                <dt className="text-xs text-muted-foreground">
+                  {stat.label}
+                  {stat.hint && (
+                    <span className="block text-[0.65rem] opacity-70">
+                      {stat.hint}
+                    </span>
+                  )}
+                </dt>
+              </div>
+            ))}
+          </dl>
+        </div>
       )}
 
       <dl className="-my-2 divide-y divide-border/60 text-sm">
@@ -324,7 +374,19 @@ export const BeePanel = React.memo(function BeePanel({
           <p className="text-sm text-muted-foreground">None yet.</p>
         ) : (
           <p className="text-sm text-pretty text-muted-foreground">
-            {withThisBee.map((combo) => combo.name).join(", ")}.
+            {withThisBee.map((combo, index) => (
+              <React.Fragment key={combo.id}>
+                {index > 0 && ", "}
+                <button
+                  type="button"
+                  onClick={() => onShowCombo(combo.id)}
+                  className="underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  {combo.name}
+                </button>
+              </React.Fragment>
+            ))}
+            .
           </p>
         )}
       </Section>

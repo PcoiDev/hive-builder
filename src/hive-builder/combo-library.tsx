@@ -8,7 +8,7 @@
 // Each row is memoized and painted only when scrolled into view
 // (content-visibility), so the list costs little while the hive changes.
 
-import { Search, Star } from "lucide-react"
+import { Search } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,8 @@ import { cn } from "@/lib/utils"
 
 import ComboShape from "./combo-shape"
 import { COMBOS } from "./combos"
-import { MUTATION_COLORS, tintName } from "./draw"
+import { tintName } from "./draw"
+import { GiftedStarIcon, MutationIcon } from "./hex"
 import {
   COMBO_HUE,
   COMBO_HUES,
@@ -75,6 +76,8 @@ function needText(entry: NearCombo) {
 
 interface CardProps {
   combo: Combo
+  /** Just jumped to from elsewhere: it blinks so the eye finds it. */
+  flash?: boolean
   active: boolean
   near: boolean
   armed: boolean
@@ -85,6 +88,7 @@ interface CardProps {
 
 const ComboCard = React.memo(function ComboCard({
   combo,
+  flash,
   active,
   near,
   armed,
@@ -94,7 +98,10 @@ const ComboCard = React.memo(function ComboCard({
 }: CardProps) {
   const gifted = wantsGifted(combo)
   return (
-    <li className="[contain-intrinsic-size:auto_5.5rem] [content-visibility:auto]">
+    <li
+      data-combo-id={combo.id}
+      className="[contain-intrinsic-size:auto_5.5rem] [content-visibility:auto]"
+    >
       <button
         type="button"
         onPointerDown={(event) => onPointerDown(event, combo)}
@@ -105,6 +112,7 @@ const ComboCard = React.memo(function ComboCard({
         aria-pressed={armed}
         className={cn(
           "flex w-full cursor-grab touch-pan-y items-start gap-2.5 rounded-xl p-2.5 text-left ring-1 transition-colors outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing",
+          flash && "animate-pulse ring-2! ring-sky-400!",
           armed
             ? "bg-foreground/10 ring-foreground/60"
             : active
@@ -126,17 +134,15 @@ const ComboCard = React.memo(function ComboCard({
               {combo.name}
             </span>
             {gifted && (
-              <Star
-                className="mt-0.5 size-3.5 shrink-0 fill-[#ffd509] text-[#87721c]"
-                aria-label="Needs gifted bees"
+              <GiftedStarIcon
+                className="mt-0.5 size-3.5 shrink-0"
+                label="Needs gifted bees"
               />
             )}
             {combo.mutation && (
-              <span
-                className="mt-1 size-2.5 shrink-0 rounded-full"
-                style={{ background: MUTATION_COLORS[combo.mutation] }}
-                title={`${combo.mutation} mutation`}
-              />
+              <span title={`${combo.mutation} mutation`} className="mt-0.5">
+                <MutationIcon group={combo.mutation} className="size-3.5" />
+              </span>
             )}
             <HueDots hue={COMBO_HUE[combo.id]} className="mt-1" />
           </div>
@@ -174,6 +180,8 @@ export interface ComboLibraryProps {
   onArm: (combo: Combo) => void
   onHighlight: (combo: Combo | null) => void
   onComplete: (entry: NearCombo) => void
+  /** A combo to scroll to and point out; a new `at` asks again. */
+  focus?: { id: string; at: number } | null
 }
 
 function ComboLibrary({
@@ -186,9 +194,23 @@ function ComboLibrary({
   onArm,
   onHighlight,
   onComplete,
+  focus,
 }: ComboLibraryProps) {
   const [filter, setFilter] = React.useState<Filter>("all")
   const [hue, setHue] = React.useState<ComboHue | "all">("all")
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const listRef = React.useRef<HTMLUListElement>(null)
+  const [flashId, setFlashId] = React.useState<string | null>(null)
+
+  // Jumping to a combo: clear the filters that could hide it (while
+  // rendering, as soon as the request comes), then scroll to its card once
+  // the list, filtered a frame late, shows it.
+  const [handled, setHandled] = React.useState<number | null>(null)
+  if (focus && focus.at !== handled) {
+    setHandled(focus.at)
+    setFilter("all")
+    setHue("all")
+  }
   const deferredQuery = React.useDeferredValue(query)
   const nearIds = React.useMemo(
     () => new Set(near.map((entry) => entry.combo.id)),
@@ -220,8 +242,47 @@ function ComboLibrary({
     return list.sort((a, b) => rank(a) - rank(b))
   }, [deferredQuery, filter, hue, activeIds, nearIds])
 
+  // Once per request, and only when the search has caught up (it is
+  // deferred): before that, the card sits in the unfiltered list. When the
+  // tab has just opened, the list takes a few hundred milliseconds to get
+  // its final height, so the centering runs again until then; each pass
+  // moves only what is still off, and scrolling by hand stops them.
+  const scrolledFor = React.useRef<number | null>(null)
+  const passes = React.useRef<ReturnType<typeof setTimeout>[]>([])
+  React.useEffect(() => {
+    if (!focus || scrolledFor.current === focus.at) return
+    if (deferredQuery !== query) return
+    scrolledFor.current = focus.at
+    const center = () => {
+      const card = rootRef.current?.querySelector<HTMLElement>(
+        `[data-combo-id="${CSS.escape(focus.id)}"]`
+      )
+      const list = listRef.current
+      if (!card || !list) return
+      // The list only, not the page. At once: a smooth scroll gets cut
+      // short as the cards scrolled past render (content-visibility).
+      const box = list.getBoundingClientRect()
+      const at = card.getBoundingClientRect()
+      list.scrollBy({ top: at.top - box.top - (box.height - at.height) / 2 })
+      setFlashId(focus.id)
+    }
+    passes.current.forEach(clearTimeout)
+    passes.current = [0, 150, 400, 650, 900].map((delay) =>
+      setTimeout(center, delay)
+    )
+    const stop = () => passes.current.forEach(clearTimeout)
+    listRef.current?.addEventListener("wheel", stop, { once: true })
+    listRef.current?.addEventListener("touchstart", stop, { once: true })
+  }, [focus, query, deferredQuery, shown])
+  React.useEffect(() => () => passes.current.forEach(clearTimeout), [])
+  React.useEffect(() => {
+    if (!flashId) return
+    const timer = setTimeout(() => setFlashId(null), 1600)
+    return () => clearTimeout(timer)
+  }, [flashId])
+
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={rootRef} className="flex flex-col gap-3 lg:h-full lg:min-h-0">
       <div className="flex gap-2">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -270,7 +331,7 @@ function ComboLibrary({
               <span className="size-1.5 rounded-full bg-amber-400" />
             )}
             {option.value === "gifted" && (
-              <Star className="size-3 fill-[#ffd509] text-[#87721c]" />
+              <GiftedStarIcon className="size-3.5" />
             )}
             {option.label}
             {option.value === "active" &&
@@ -289,7 +350,7 @@ function ComboLibrary({
               {closeShown.length}
             </span>
           </h3>
-          <ul className="flex max-h-80 flex-col gap-1.5 overflow-y-auto">
+          <ul className="flex max-h-80 flex-col gap-1.5 overflow-y-auto lg:max-h-48">
             {closeShown.map((entry) => (
               <ComboRow
                 key={entry.combo.id}
@@ -327,11 +388,15 @@ function ComboLibrary({
           No combo matches.
         </p>
       ) : (
-        <ul className="-mx-1 flex flex-col gap-1.5 overflow-y-auto px-1 py-1 lg:max-h-[33rem]">
+        <ul
+          ref={listRef}
+          className="-mx-1 flex flex-col gap-1.5 overflow-y-auto px-1 py-1 lg:min-h-0 lg:flex-1"
+        >
           {shown.map((combo) => (
             <ComboCard
               key={combo.id}
               combo={combo}
+              flash={flashId === combo.id}
               active={activeIds.has(combo.id)}
               near={nearIds.has(combo.id)}
               armed={armed === combo.id}

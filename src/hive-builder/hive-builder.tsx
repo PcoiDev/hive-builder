@@ -8,7 +8,6 @@ import {
   Link2,
   Redo2,
   ScanSearch,
-  Star,
   Trash2,
   Undo2,
   Wand2,
@@ -42,7 +41,7 @@ import ComboShape from "./combo-shape"
 import { cleanAccount, emptyAccount, equippedProblem, overLimit } from "./equip"
 import { exportHive, importHive } from "./exchange"
 import { GroupPanel } from "./group-panel"
-import { BeeHex, FaceFilters } from "./hex"
+import { BeeHex, FaceFilters, GiftedStarIcon } from "./hex"
 import {
   applyCombo,
   beeForCell,
@@ -56,6 +55,7 @@ import {
   MIN_SLOTS,
   placeCombo,
   setSlot,
+  shiftSlot,
   SLOT_COUNT,
   withLevel,
   type NearCombo,
@@ -239,6 +239,12 @@ const item: Variants = {
 
 type Armed = { kind: "bee"; bee: string } | { kind: "combo"; combo: string }
 
+/** Copied bees and the slots they came from, in slot order. */
+interface Clip {
+  slots: number[]
+  bees: HiveBee[]
+}
+
 const NO_SLOTS: number[] = []
 
 export default function HiveBuilder() {
@@ -295,7 +301,10 @@ function Builder() {
   /** The slot whose beequip dialog is open. */
   const [beequipSlot, setBeequipSlot] = React.useState<number | null>(null)
   const [scanning, setScanning] = React.useState(false)
-  const [clipboard, setClipboard] = React.useState<HiveBee | null>(null)
+  const [clipboard, setClipboard] = React.useState<Clip | null>(null)
+  // The slot under the pointer, for pasting where the pointer is. A ref, so
+  // moving over the hive doesn't re-render it.
+  const hoverRef = React.useRef<number | null>(null)
   const [shot, setShot] = React.useState<{ blob: Blob; url: string } | null>(
     null
   )
@@ -463,16 +472,17 @@ function Builder() {
   })
 
   /**
-   * Shift (or Ctrl) + press on a bee adds it to the selection, or takes it
+   * Shift (or Ctrl) + press on a slot adds it to the selection, or takes it
    * out if it was in; keep the button down and sweep to do the same to every
-   * bee the pointer crosses.
+   * slot the pointer crosses. Empty slots count, so bees can be pasted into
+   * them.
    */
   const startSweep = (event: React.PointerEvent, slot: number) => {
     event.preventDefault()
     const adding = !selection.includes(slot)
     const seen = new Set<number>()
     const touch = (at: number | null) => {
-      if (at === null || at >= size || seen.has(at) || !hive[at]) return
+      if (at === null || at >= size || seen.has(at)) return
       seen.add(at)
       setSelection((current) =>
         adding
@@ -483,7 +493,12 @@ function Builder() {
       )
     }
     touch(slot)
-    const move = (e: PointerEvent) => touch(slotAt(e.clientX, e.clientY))
+    const move = (e: PointerEvent) => {
+      // A release we never heard about (outside the window, say) ends the
+      // sweep too, so plain hovering can't keep adding slots.
+      if (e.buttons === 0) return stop()
+      touch(slotAt(e.clientX, e.clientY))
+    }
     const stop = () => {
       window.removeEventListener("pointermove", move)
       window.removeEventListener("pointerup", stop)
@@ -510,6 +525,7 @@ function Builder() {
 
   // Hovering the hive only matters while a pick waits for a slot.
   const onHover = useStable((slot: number | null) => {
+    hoverRef.current = slot
     if (armed) setHoverSlot(slot)
   })
 
@@ -614,6 +630,70 @@ function Builder() {
     setRightTab("bee")
   })
 
+  // Copy, cut and paste. Several bees paste in the shape they were copied
+  // in; one bee pastes into every slot it is given.
+  const copySlots = useStable((slots: readonly number[]) => {
+    const picked = slots
+      .filter((slot) => slot < size && hive[slot])
+      .sort((a, b) => a - b)
+    if (picked.length === 0) return false
+    setClipboard({
+      slots: picked,
+      bees: picked.map((slot) => ({ ...hive[slot]! })),
+    })
+    setNotice(
+      picked.length === 1
+        ? `${hive[picked[0]]!.bee} Bee copied.`
+        : `${picked.length} bees copied.`
+    )
+    return true
+  })
+  const cutSlots = useStable((slots: readonly number[]) => {
+    const count = slots.filter((slot) => slot < size && hive[slot]).length
+    if (!copySlots(slots)) return
+    removeSlots(slots)
+    setNotice(count === 1 ? "Bee cut." : `${count} bees cut.`)
+  })
+  /**
+   * Pastes the clipboard. One copied bee goes into each of `fill`; several
+   * go in their copied shape with the first of them on `anchor` (or where
+   * they came from, without one).
+   */
+  const pasteClip = useStable(
+    (anchor: number | null, fill: readonly number[]) => {
+      if (!clipboard) return
+      const placements: [number, HiveBee][] = []
+      let lost = 0
+      if (clipboard.bees.length === 1 && fill.length > 0) {
+        for (const slot of fill)
+          if (slot < size) placements.push([slot, clipboard.bees[0]])
+      } else {
+        const from = clipboard.slots[0]
+        const to = anchor ?? from
+        clipboard.slots.forEach((slot, index) => {
+          const placed = shiftSlot(slot, from, to, size)
+          if (placed === null) lost++
+          else placements.push([placed, clipboard.bees[index]])
+        })
+      }
+      if (placements.length === 0) {
+        setNotice("The copied bees don't fit there.")
+        return
+      }
+      commit((h) =>
+        placements.reduce(
+          (next, [slot, bee]) => setSlot(next, slot, { ...bee }),
+          h
+        )
+      )
+      setSelection(placements.map(([slot]) => slot))
+      setNotice(
+        `Pasted ${placements.length === 1 ? "1 bee" : `${placements.length} bees`}.` +
+          (lost > 0 ? ` ${lost} fell off the hive.` : "")
+      )
+    }
+  )
+
   // The right-click menu. A long press that already started a drag doesn't
   // open it too.
   const onSlotContextMenu = useStable(
@@ -653,6 +733,23 @@ function Builder() {
     setComboQuery(query)
     setLeftTab("combos")
   })
+  // A combo named in the bee tab: the combos with that bee, scrolled to it.
+  const [comboFocus, setComboFocus] = React.useState<{
+    id: string
+    at: number
+  } | null>(null)
+  const onShowCombo = useStable((id: string) => {
+    const bee = selected === null ? null : hive[selected]
+    if (bee) setComboQuery(bee.bee)
+    setLeftTab("combos")
+    setComboFocus({ id, at: Date.now() })
+  })
+  // Done once it has been shown: reopening the tab later shouldn't jump.
+  React.useEffect(() => {
+    if (!comboFocus) return
+    const timer = setTimeout(() => setComboFocus(null), 2000)
+    return () => clearTimeout(timer)
+  }, [comboFocus])
 
   // -------------------------------------------------------------------------
   // What a drag (or an armed pick hovering the hive) would do
@@ -712,6 +809,30 @@ function Builder() {
     } else if (mod && key === "y") {
       event.preventDefault()
       redo()
+    } else if (mod && (key === "c" || key === "x" || key === "v")) {
+      // Copying text the user selected on the page stays the browser's job.
+      const text = window.getSelection()
+      if (key !== "v" && text && !text.isCollapsed) return
+      const hovered = hoverRef.current
+      if (key === "v") {
+        if (!clipboard) return
+        event.preventDefault()
+        // Under the pointer, unless the pointer is on the selection (or off
+        // the hive): then into the selection.
+        const onSelection =
+          hovered === null || selection.includes(hovered) ? selection : null
+        pasteClip(
+          hovered ?? (selection.length > 0 ? Math.min(...selection) : null),
+          onSelection ?? [hovered!]
+        )
+        return
+      }
+      const slots =
+        selection.length > 0 ? selection : hovered !== null ? [hovered] : []
+      if (slots.length === 0) return
+      event.preventDefault()
+      if (key === "c") copySlots(slots)
+      else cutSlots(slots)
     } else if (mod && key === "a" && stats.count > 0) {
       event.preventDefault()
       selectAll()
@@ -839,131 +960,145 @@ function Builder() {
   }
 
   const selectedBee = selected === null ? null : hive[selected]
+  // What the right-click menu acts on: the whole selection when the slot is
+  // part of it, else that slot alone.
+  const menuSlots =
+    menu && selection.length > 1 && selection.includes(menu.slot)
+      ? selection
+      : menu
+        ? [menu.slot]
+        : NO_SLOTS
 
   return (
     <motion.div
       initial="hidden"
       animate="visible"
       variants={container}
-      className="mt-8 flex flex-col gap-4"
+      className="flex flex-col gap-4"
     >
-      {/* On wide screens the room goes to the bees, combos and presets; the
-          hive and the right panel keep their size. */}
-      <div className="grid items-start gap-4 lg:grid-cols-[19rem_minmax(0,22rem)_minmax(0,1fr)] 2xl:grid-cols-[28rem_minmax(0,22rem)_minmax(0,1fr)]">
+      {/* Bees, combos and presets hug the left edge, the bee and hive stats
+          the right one, and the hive takes the room in between. On wide
+          screens the side columns are exactly as tall as the hive's card:
+          their content is laid over the cell, so it can't stretch the row,
+          and scrolls inside. */}
+      <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)_23rem] xl:grid-cols-[22rem_minmax(0,1fr)_27rem] 2xl:grid-cols-[28rem_minmax(0,1fr)_31rem]">
         {/* Bees and combos to place */}
-        <motion.div variants={item} className="flex flex-col gap-4">
-          <div className="@container flex flex-col rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
-            <Tabs
-              value={leftTab}
-              onValueChange={(value) => setLeftTab(value as typeof leftTab)}
-              className="gap-3"
-            >
-              <TabsList className="w-full">
-                <TabsTrigger value="bees">Bees</TabsTrigger>
-                <TabsTrigger value="combos">
-                  Combos
-                  {uniqueActive.length > 0 && (
-                    <span className="rounded-full bg-emerald-500/15 px-1.5 text-[0.65rem] text-emerald-600 tabular-nums dark:text-emerald-400">
-                      {uniqueActive.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="presets">Presets</TabsTrigger>
-              </TabsList>
-              <TabsContent value="bees">
-                <BeePalette
-                  defaults={defaults}
-                  onDefaultsChange={setDefaults}
-                  inHive={inHive}
-                  armed={armed?.kind === "bee" ? armed.bee : null}
-                  onPointerDown={onBeePointerDown}
-                  onArm={onArmBee}
-                />
-              </TabsContent>
-              <TabsContent value="combos">
-                <ComboLibrary
-                  query={comboQuery}
-                  onQueryChange={setComboQuery}
-                  activeIds={activeIds}
-                  near={near}
-                  armed={armed?.kind === "combo" ? armed.combo : null}
-                  onPointerDown={onComboPointerDown}
-                  onArm={onArmCombo}
-                  onHighlight={onHighlightCombo}
-                  onComplete={completeNear}
-                />
-              </TabsContent>
-              <TabsContent value="presets">
-                <PresetsPanel onLoad={loadPreset} />
-              </TabsContent>
-            </Tabs>
-          </div>
-
-          <div className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
-            <div className="flex flex-col gap-0.5">
-              <h2 className="text-sm font-medium">Saved hives</h2>
-              <p className="text-xs text-muted-foreground">
-                Kept on this device.
-              </p>
-            </div>
-            <form
-              className="flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                saveHive()
-              }}
-            >
-              <Input
-                value={saveName}
-                onChange={(event) => setSaveName(event.target.value)}
-                placeholder="Hive name"
-                aria-label="Hive name"
-              />
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={stats.count === 0}
+        <motion.div variants={item} className="lg:relative">
+          <div className="flex flex-col gap-4 lg:absolute lg:inset-0">
+            <div className="@container flex flex-col rounded-2xl border border-border/70 bg-card p-4 shadow-sm lg:min-h-0 lg:flex-1">
+              <Tabs
+                value={leftTab}
+                onValueChange={(value) => setLeftTab(value as typeof leftTab)}
+                className="gap-3 lg:min-h-0 lg:flex-1"
               >
-                Save
-              </Button>
-            </form>
-            {saved.length > 0 && (
-              <ul className="flex flex-col divide-y divide-border/60 text-sm">
-                {saved.map((entry) => {
-                  const count = entry.hive ? entry.hive.split("_").length : 0
-                  return (
-                    <li
-                      key={entry.name}
-                      className="flex items-center gap-2 py-1.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const loaded = decodeHive(entry.hive)
-                          if (loaded) commit(() => loaded)
-                          if (entry.slots) changeSize(entry.slots)
-                          setNotice(`Loaded ${entry.name}.`)
-                        }}
-                        className="min-w-0 flex-1 truncate text-left hover:underline"
-                      >
-                        {entry.name}
-                      </button>
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {count} bees
+                <TabsList className="w-full">
+                  <TabsTrigger value="bees">Bees</TabsTrigger>
+                  <TabsTrigger value="combos">
+                    Combos
+                    {uniqueActive.length > 0 && (
+                      <span className="rounded-full bg-emerald-500/15 px-1.5 text-[0.65rem] text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {uniqueActive.length}
                       </span>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => deleteSaved(entry.name)}
-                        aria-label={`Delete ${entry.name}`}
+                    )}
+                  </TabsTrigger>
+                  <TabsTrigger value="presets">Presets</TabsTrigger>
+                </TabsList>
+                <TabsContent value="bees" className="lg:min-h-0">
+                  <BeePalette
+                    defaults={defaults}
+                    onDefaultsChange={setDefaults}
+                    inHive={inHive}
+                    armed={armed?.kind === "bee" ? armed.bee : null}
+                    onPointerDown={onBeePointerDown}
+                    onArm={onArmBee}
+                  />
+                </TabsContent>
+                <TabsContent value="combos" className="lg:min-h-0">
+                  <ComboLibrary
+                    query={comboQuery}
+                    onQueryChange={setComboQuery}
+                    activeIds={activeIds}
+                    near={near}
+                    armed={armed?.kind === "combo" ? armed.combo : null}
+                    onPointerDown={onComboPointerDown}
+                    onArm={onArmCombo}
+                    onHighlight={onHighlightCombo}
+                    onComplete={completeNear}
+                    focus={comboFocus}
+                  />
+                </TabsContent>
+                <TabsContent value="presets" className="lg:min-h-0">
+                  <PresetsPanel onLoad={loadPreset} />
+                </TabsContent>
+              </Tabs>
+            </div>
+
+            <div className="flex shrink-0 flex-col gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-sm font-medium">Saved hives</h2>
+                <p className="text-xs text-muted-foreground">
+                  Kept on this device.
+                </p>
+              </div>
+              <form
+                className="flex gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  saveHive()
+                }}
+              >
+                <Input
+                  value={saveName}
+                  onChange={(event) => setSaveName(event.target.value)}
+                  placeholder="Hive name"
+                  aria-label="Hive name"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={stats.count === 0}
+                >
+                  Save
+                </Button>
+              </form>
+              {saved.length > 0 && (
+                <ul className="-mr-2 flex max-h-40 flex-col divide-y divide-border/60 overflow-y-auto pr-2 text-sm">
+                  {saved.map((entry) => {
+                    const count = entry.hive ? entry.hive.split("_").length : 0
+                    return (
+                      <li
+                        key={entry.name}
+                        className="flex items-center gap-2 py-1.5"
                       >
-                        <Trash2 />
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const loaded = decodeHive(entry.hive)
+                            if (loaded) commit(() => loaded)
+                            if (entry.slots) changeSize(entry.slots)
+                            setNotice(`Loaded ${entry.name}.`)
+                          }}
+                          className="min-w-0 flex-1 truncate text-left hover:underline"
+                        >
+                          {entry.name}
+                        </button>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {count} bees
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => deleteSaved(entry.name)}
+                          aria-label={`Delete ${entry.name}`}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
         </motion.div>
 
@@ -1001,7 +1136,7 @@ function Builder() {
                   )
                 }
               >
-                <Star />
+                <GiftedStarIcon />
                 {allGifted ? "Ungift all" : "Gift all"}
               </Button>
               <NativeSelect
@@ -1098,7 +1233,9 @@ function Builder() {
                 onSlotClick={onSlotClick}
                 onHover={onHover}
                 className={cn(
-                  "mx-auto max-w-[20rem]",
+                  // The hive is about twice as tall as it is wide, so on wide
+                  // screens its height follows the window and its width follows.
+                  "mx-auto max-w-[20rem] lg:h-[max(30rem,calc(100vh-20rem))] lg:w-auto lg:max-w-full",
                   optimized && "pointer-events-none"
                 )}
               />
@@ -1133,10 +1270,10 @@ function Builder() {
               </span>
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 border-t border-border/60 pt-3">
+            <div className="flex flex-wrap justify-center gap-1.5 border-t border-border/60 pt-3">
               <Button
                 variant="outline"
-                className="h-auto flex-col gap-1 px-1 py-2 text-xs"
+                size="sm"
                 onClick={copyLink}
                 disabled={stats.count === 0}
               >
@@ -1145,26 +1282,18 @@ function Builder() {
               </Button>
               <Button
                 variant="outline"
-                className="h-auto flex-col gap-1 px-1 py-2 text-xs"
+                size="sm"
                 onClick={screenshot}
                 disabled={stats.count === 0 || shooting}
               >
                 <Camera />
                 {shooting ? "Taking…" : "Screenshot"}
               </Button>
-              <Button
-                variant="outline"
-                className="h-auto flex-col gap-1 px-1 py-2 text-xs"
-                onClick={exportJson}
-              >
+              <Button variant="outline" size="sm" onClick={exportJson}>
                 <FileDown />
                 Export
               </Button>
-              <Button
-                variant="outline"
-                className="h-auto flex-col gap-1 px-1 py-2 text-xs"
-                onClick={openImport}
-              >
+              <Button variant="outline" size="sm" onClick={openImport}>
                 <FileUp />
                 Import
               </Button>
@@ -1182,7 +1311,6 @@ function Builder() {
               <Button
                 variant="outline"
                 size="sm"
-                className="col-span-4"
                 onClick={() => setScanning(true)}
               >
                 <ScanSearch />
@@ -1193,12 +1321,12 @@ function Builder() {
         </motion.div>
 
         {/* The selected bee, and the hive's stats with its combos */}
-        <motion.div variants={item} className="lg:sticky lg:top-20">
-          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
+        <motion.div variants={item} className="lg:relative">
+          <div className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card p-4 shadow-sm lg:absolute lg:inset-0">
             <Tabs
               value={rightTab}
               onValueChange={(value) => setRightTab(value as typeof rightTab)}
-              className="gap-4"
+              className="gap-4 lg:min-h-0 lg:flex-1"
             >
               <TabsList className="w-full">
                 <TabsTrigger value="bee">
@@ -1211,12 +1339,9 @@ function Builder() {
                 </TabsTrigger>
                 <TabsTrigger value="stats">Stats</TabsTrigger>
                 <TabsTrigger value="account">Account</TabsTrigger>
-                <TabsTrigger value="optimize">
-                  <Wand2 />
-                  Optimize
-                </TabsTrigger>
+                <TabsTrigger value="optimize">Optimize</TabsTrigger>
               </TabsList>
-              <div className="@container lg:max-h-[calc(100vh-11rem)] lg:overflow-x-hidden lg:overflow-y-auto lg:pr-1">
+              <div className="@container lg:min-h-0 lg:flex-1 lg:overflow-x-hidden lg:overflow-y-auto lg:pr-1">
                 <TabsContent value="bee">
                   {selection.length > 1 ? (
                     <GroupPanel
@@ -1245,6 +1370,7 @@ function Builder() {
                       onClose={onCloseSelected}
                       onHighlight={setHighlight}
                       onFilterCombos={onFilterCombos}
+                      onShowCombo={onShowCombo}
                     />
                   )}
                 </TabsContent>
@@ -1277,66 +1403,61 @@ function Builder() {
             </Tabs>
           </div>
         </motion.div>
-      </div>
 
-      <motion.p
-        variants={item}
-        className="px-1 text-xs text-pretty text-muted-foreground/70"
-      >
-        A fan-made tool, not affiliated with Onett or Roblox Corporation. Bee
-        Swarm Simulator belongs to Onett; Roblox is a trademark of Roblox
-        Corporation. Beequip, amulet and tool stats and pictures come from the{" "}
-        <a
-          href="https://bee-swarm-simulator.fandom.com/wiki/Beequip"
-          target="_blank"
-          rel="noreferrer"
-          className="underline underline-offset-2 hover:text-foreground"
+        {/* Credits, under the hive */}
+        <motion.div
+          variants={item}
+          className="-mt-1 flex flex-col gap-1 lg:col-start-2"
         >
-          Bee Swarm Simulator wiki
-        </a>{" "}
-        (CC BY-SA).
-      </motion.p>
-      <motion.p
-        variants={item}
-        className="-mt-2 px-1 text-xs text-pretty text-muted-foreground/70"
-      >
-        Hive Builder is open source (AGPL-3.0): the code is on{" "}
-        <a
-          href={SITE.repo}
-          target="_blank"
-          rel="noreferrer"
-          className="underline underline-offset-2 hover:text-foreground"
-        >
-          GitHub
-        </a>
-        .
-      </motion.p>
+          <p className="px-1 text-center text-xs text-pretty text-muted-foreground/70">
+            A fan-made tool, not affiliated with Onett or Roblox Corporation.
+            Bee Swarm Simulator belongs to Onett; Roblox is a trademark of
+            Roblox Corporation. Beequip, amulet and tool stats and pictures come
+            from the{" "}
+            <a
+              href="https://bee-swarm-simulator.fandom.com/wiki/Beequip"
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Bee Swarm Simulator wiki
+            </a>{" "}
+            (CC BY-SA).
+          </p>
+          <p className="px-1 text-center text-xs text-pretty text-muted-foreground/70">
+            Hive Builder is open source (AGPL-3.0): the code is on{" "}
+            <a
+              href={SITE.repo}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              GitHub
+            </a>
+            .
+          </p>
+        </motion.div>
+      </div>
 
       {menu && (
         <SlotMenu
           menu={menu}
           bee={hive[menu.slot]}
           group={
-            selection.length > 1 && selection.includes(menu.slot)
-              ? selection.flatMap((slot) => (hive[slot] ? [hive[slot]!] : []))
+            menuSlots.length > 1
+              ? menuSlots.flatMap((slot) => (hive[slot] ? [hive[slot]!] : []))
               : null
           }
-          copied={clipboard}
-          onEdit={(edit) =>
-            editSlots(
-              selection.length > 1 && selection.includes(menu.slot)
-                ? selection
-                : [menu.slot],
-              edit
-            )
+          count={menuSlots.length}
+          copied={
+            clipboard === null
+              ? null
+              : clipboard.bees.length === 1
+                ? `${clipboard.bees[0].gifted ? "gifted " : ""}${clipboard.bees[0].bee} Bee`
+                : `${clipboard.bees.length} bees`
           }
-          onRemove={() =>
-            removeSlots(
-              selection.length > 1 && selection.includes(menu.slot)
-                ? selection
-                : [menu.slot]
-            )
-          }
+          onEdit={(edit) => editSlots(menuSlots, edit)}
+          onRemove={() => removeSlots(menuSlots)}
           onSelectSame={() => {
             const id = hive[menu.slot]?.bee
             setSelection(
@@ -1347,13 +1468,14 @@ function Builder() {
             setRightTab("bee")
           }}
           onSelectOnly={() => onSelectSlot(menu.slot)}
-          onCopy={() => {
-            setClipboard(hive[menu.slot])
-            setNotice(`${hive[menu.slot]?.bee} Bee copied.`)
-          }}
-          onPaste={() => {
-            if (clipboard) commit((h) => setSlot(h, menu.slot, clipboard))
-          }}
+          onCopy={() => copySlots(menuSlots)}
+          onCut={() => cutSlots(menuSlots)}
+          onPaste={() =>
+            pasteClip(
+              menuSlots.length > 1 ? Math.min(...menuSlots) : menu.slot,
+              menuSlots
+            )
+          }
           onBeequip={() => {
             onSelectSlot(menu.slot)
             setBeequipSlot(menu.slot)

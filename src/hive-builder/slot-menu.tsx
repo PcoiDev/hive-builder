@@ -2,12 +2,13 @@
 // gifted, change its level, open its beequip, copy it, select every bee of
 // its kind, remove it. On a slot that is one of several selected, the same
 // actions apply to every selected bee. On an empty slot it offers to paste
-// the copied bee. Opens at the pointer, stays on screen, closes on Escape, a
+// what was copied. Opens at the pointer, stays on screen, closes on Escape, a
 // click elsewhere or a scroll.
 
 import {
   ClipboardPaste,
   Copy,
+  Scissors,
   Crown,
   Gift,
   ListChecks,
@@ -38,8 +39,10 @@ export interface SlotMenuProps {
   bee: HiveBee | null
   /** Every selected bee, when the slot is one of several selected. */
   group: HiveBee[] | null
-  /** The bee waiting to be pasted, if one was copied. */
-  copied: HiveBee | null
+  /** How many slots the menu acts on: the selection, or this slot alone. */
+  count: number
+  /** What is waiting to be pasted ("Basic Bee", "3 bees"), if anything. */
+  copied: string | null
   /** Changes the bee, or every selected bee in a group. */
   onEdit: (edit: (bee: HiveBee) => HiveBee) => void
   /** Removes the bee, or every selected bee in a group. */
@@ -49,6 +52,7 @@ export interface SlotMenuProps {
   /** Leaves only this slot selected. */
   onSelectOnly: () => void
   onCopy: () => void
+  onCut: () => void
   onPaste: () => void
   onBeequip: () => void
   onClose: () => void
@@ -89,12 +93,14 @@ export function SlotMenu({
   menu,
   bee,
   group,
+  count,
   copied,
   onEdit,
   onRemove,
   onSelectSame,
   onSelectOnly,
   onCopy,
+  onCut,
   onPaste,
   onBeequip,
   onClose,
@@ -152,6 +158,12 @@ export function SlotMenu({
     action()
     onClose()
   }
+  const pasteItem = (where: string) =>
+    copied && (
+      <Item icon={ClipboardPaste} onSelect={act(onPaste)} hint="Ctrl+V">
+        Paste {copied} {where}
+      </Item>
+    )
   const levels = group?.map((b) => b.level) ?? []
   const low = Math.min(...levels)
   const high = Math.max(...levels)
@@ -194,7 +206,7 @@ export function SlotMenu({
       role="menu"
       aria-label={
         group
-          ? `${group.length} selected bees`
+          ? `${count} selected slots`
           : bee
             ? `${bee.bee} Bee, slot ${menu.slot + 1}`
             : `Slot ${menu.slot + 1}`
@@ -205,12 +217,21 @@ export function SlotMenu({
     >
       <div className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">
         {group
-          ? `${group.length} bees selected`
+          ? group.length === count
+            ? `${count} bees selected`
+            : `${count} slots selected · ${group.length} with a bee`
           : bee
             ? `${bee.gifted ? "Gifted " : ""}${bee.bee} Bee · slot ${menu.slot + 1}`
             : `Empty slot ${menu.slot + 1}`}
       </div>
-      {group ? (
+      {group && group.length === 0 ? (
+        <>
+          {pasteItem(`into the ${count} slots`)}
+          <Item icon={MousePointerClick} onSelect={act(onSelectOnly)}>
+            Select only this slot
+          </Item>
+        </>
+      ) : group ? (
         <>
           <Item
             icon={Gift}
@@ -240,6 +261,13 @@ export function SlotMenu({
               Take beequips off
             </Item>
           )}
+          <Item icon={Copy} onSelect={act(onCopy)} hint="Ctrl+C">
+            Copy {group.length} bees
+          </Item>
+          <Item icon={Scissors} onSelect={act(onCut)} hint="Ctrl+X">
+            Cut {group.length} bees
+          </Item>
+          {pasteItem("here")}
           <Item icon={MousePointerClick} onSelect={act(onSelectOnly)}>
             Select only this bee
           </Item>
@@ -283,14 +311,13 @@ export function SlotMenu({
               Take beequip off
             </Item>
           )}
-          <Item icon={Copy} onSelect={act(onCopy)}>
+          <Item icon={Copy} onSelect={act(onCopy)} hint="Ctrl+C">
             Copy bee
           </Item>
-          {copied && (
-            <Item icon={ClipboardPaste} onSelect={act(onPaste)}>
-              Paste {copied.bee} Bee here
-            </Item>
-          )}
+          <Item icon={Scissors} onSelect={act(onCut)} hint="Ctrl+X">
+            Cut bee
+          </Item>
+          {pasteItem("here")}
           <Item icon={ListChecks} onSelect={act(onSelectSame)}>
             Select every {bee.bee} Bee
           </Item>
@@ -300,10 +327,7 @@ export function SlotMenu({
           </Item>
         </>
       ) : copied ? (
-        <Item icon={ClipboardPaste} onSelect={act(onPaste)}>
-          Paste {copied.gifted ? "gifted " : ""}
-          {copied.bee} Bee
-        </Item>
+        pasteItem("here")
       ) : (
         <p className="px-2 pb-1.5 text-xs text-muted-foreground">
           Copy a bee to paste it here.

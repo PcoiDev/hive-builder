@@ -29,6 +29,15 @@ const PAD = 8
 const WIDTH = (COLS - 1) * 1.5 * R + 2 * R + PAD * 2
 const HEIGHT = (TOP_UP - upOf(1, 1)) * APOTHEM + 2 * APOTHEM + PAD * 2
 
+/**
+ * How far a combo outline sits inside its cells, and how much further the
+ * second ring goes. There are two rings at most, side by side along the
+ * edge: a third combo on the same bees shares the inner ring.
+ */
+const OUTLINE_INSET = 2
+const RING_STEP = 3
+const MAX_RING = 1
+
 const CENTERS = Array.from({ length: SLOT_COUNT }, (_, slot) => {
   const { c, r } = cellOf(slot)
   const { x, y } = cellCenter(c, r)
@@ -145,6 +154,38 @@ const SlotBadges = React.memo(function SlotBadges({
   )
 })
 
+/** A combo's outline segments: a dark band under its color. */
+function OutlineLines({
+  lines,
+  color,
+}: {
+  lines: { x1: number; y1: number; x2: number; y2: number }[]
+  color: string
+}) {
+  return (
+    <>
+      {lines.map((line, index) => (
+        <line
+          key={index}
+          {...line}
+          stroke="#18181b"
+          strokeWidth={4.5}
+          strokeLinecap="round"
+        />
+      ))}
+      {lines.map((line, index) => (
+        <line
+          key={`c${index}`}
+          {...line}
+          stroke={color}
+          strokeWidth={2.6}
+          strokeLinecap="round"
+        />
+      ))}
+    </>
+  )
+}
+
 /** The locked slots: drawn once per size change, never interactive. */
 const Locked = React.memo(function Locked({ size }: { size: number }) {
   return (
@@ -209,24 +250,58 @@ function HiveBoard({
     [highlight]
   )
 
-  // One outline per combo spot; the same spot found twice draws once.
+  // One outline per combo spot; the same spot found twice draws once. Each
+  // sits a little inside its cells, so two combos side by side both show;
+  // combos sharing bees nest, one ring further in per combo, so every combo
+  // a bee is part of stays visible. Bigger combos go first, on the outside.
   const outlines = React.useMemo(() => {
     const seen = new Set<string>()
-    return active.flatMap((entry) => {
-      const key = `${entry.combo.id}:${[...entry.slots].sort((a, b) => a - b).join(",")}`
-      if (seen.has(key)) return []
-      seen.add(key)
-      return [
-        {
-          key,
-          color: entry.combo.color,
-          lines: clusterOutline(
-            entry.slots.map((slot) => CENTERS[slot]),
-            R
-          ),
-        },
-      ]
+    const spots = active
+      .filter((entry) => {
+        const key = `${entry.combo.id}:${[...entry.slots].sort((a, b) => a - b).join(",")}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .sort((a, b) => b.slots.length - a.slots.length)
+    const ringsAt = new Map<number, Set<number>>()
+    const rings = spots.map((entry) => {
+      let ring = 0
+      while (
+        ring < MAX_RING &&
+        entry.slots.some((slot) => ringsAt.get(slot)?.has(ring))
+      )
+        ring++
+      for (const slot of entry.slots) {
+        const taken = ringsAt.get(slot) ?? new Set<number>()
+        taken.add(ring)
+        ringsAt.set(slot, taken)
+      }
+      return ring
     })
+    // A bee in two combos or more gets two lines along its edges: those
+    // parts are drawn translucent, the rest of each outline stays solid.
+    const combosAt = new Map<number, number>()
+    for (const entry of spots)
+      for (const slot of entry.slots)
+        combosAt.set(slot, (combosAt.get(slot) ?? 0) + 1)
+    // Inner rings first, so each outer ring is drawn over its neighbour's
+    // dark edge and every color keeps its full width.
+    return spots
+      .map((entry, index) => {
+        const cells = entry.slots.map((slot) => CENTERS[slot])
+        const inset = OUTLINE_INSET + rings[index] * RING_STEP
+        const shared = (cell: number) =>
+          (combosAt.get(entry.slots[cell]) ?? 0) > 1
+        return {
+          key: `${entry.combo.id}:${entry.slots.join(",")}`,
+          color: entry.combo.color,
+          ring: rings[index],
+          solid: clusterOutline(cells, R, inset, (cell) => !shared(cell)),
+          shared: clusterOutline(cells, R, inset, shared),
+        }
+      })
+      .sort((a, b) => b.ring - a.ring)
   }, [active])
 
   const { ghosts, valid, previewOutline } = React.useMemo(() => {
@@ -293,24 +368,12 @@ function HiveBoard({
       <g pointerEvents="none">
         {outlines.map((outline) => (
           <g key={outline.key}>
-            {outline.lines.map((line, index) => (
-              <line
-                key={index}
-                {...line}
-                stroke="#18181b"
-                strokeWidth={6}
-                strokeLinecap="round"
-              />
-            ))}
-            {outline.lines.map((line, index) => (
-              <line
-                key={`c${index}`}
-                {...line}
-                stroke={outline.color}
-                strokeWidth={3.5}
-                strokeLinecap="round"
-              />
-            ))}
+            <OutlineLines lines={outline.solid} color={outline.color} />
+            {/* Translucent as a group, so corners where two segments
+                overlap don't come out darker. */}
+            <g opacity={0.5}>
+              <OutlineLines lines={outline.shared} color={outline.color} />
+            </g>
           </g>
         ))}
         {CENTERS.slice(0, size).map((_, slot) => (

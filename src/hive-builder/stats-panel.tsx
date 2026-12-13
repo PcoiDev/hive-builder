@@ -59,7 +59,15 @@ const totalClass = (tone: string, unlock?: boolean) =>
   unlock ? TONE_CLASS.effect : tone === "malus" ? TONE_CLASS.malus : BOOST_CLASS
 
 /** The sections "Collapse all" folds; categories keep their own state. */
-const SECTION_IDS = ["numbers", "stats", "beequips", "active"]
+const SECTION_IDS = [
+  "numbers",
+  "stats",
+  "beequips",
+  "combo-bonuses",
+  "combo-maluses",
+  "combo-abilities",
+  "active",
+]
 
 /**
  * A section whose title folds it. Folded, it shows `summary` in place of
@@ -488,7 +496,10 @@ function Stats({ stats, folds }: { stats: HiveStats; folds: Folds }) {
 // ---------------------------------------------------------------------------
 // Combos
 
-/** The active combos: what they add up to, then each combo. */
+/**
+ * The active combos, in sections: the bonuses they add up to, the maluses,
+ * the abilities that can't be summed (lobs, triggers), then each combo.
+ */
 function ActiveCombos({
   active,
   folds,
@@ -507,61 +518,103 @@ function ActiveCombos({
   const { totals, others } = React.useMemo(() => totalEffects(unique), [unique])
   if (unique.length === 0)
     return <Empty>No combo yet. Drag one in from the Combos tab.</Empty>
+  const bonuses = totals.filter((total) => total.tone === "bonus")
+  const maluses = totals.filter((total) => total.tone === "malus")
+
+  const totalList = (list: typeof totals) => (
+    <ul className="flex flex-col gap-1">
+      {list.map((total) => (
+        <ExpandRow
+          key={`${total.kind}:${total.stat}`}
+          label={total.stat}
+          value={formatTotal(total)}
+          valueClass={totalClass(total.tone)}
+        >
+          <ul className="flex flex-col gap-0.5 text-sm text-muted-foreground">
+            {total.from.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        </ExpandRow>
+      ))}
+    </ul>
+  )
+
   return (
-    <Fold
-      id="active"
-      title={`Active combos · ${unique.length}`}
-      folds={folds}
-      summary={totals
-        .slice(0, 3)
-        .map((total) => `${total.stat} ${formatTotal(total)}`)
-        .join(" · ")}
-    >
-      {totals.length > 0 && (
-        <ul className="flex flex-col gap-1">
-          {totals.map((total) => (
-            <ExpandRow
-              key={`${total.kind}:${total.stat}`}
-              label={total.stat}
-              value={formatTotal(total)}
-              valueClass={totalClass(total.tone)}
-            >
-              <ul className="flex flex-col gap-0.5 text-sm text-muted-foreground">
-                {total.from.map((name) => (
-                  <li key={name}>{name}</li>
-                ))}
-              </ul>
-            </ExpandRow>
-          ))}
-        </ul>
+    <>
+      {bonuses.length > 0 && (
+        <Fold
+          id="combo-bonuses"
+          title={`Combo bonuses · ${bonuses.length}`}
+          folds={folds}
+          summary={bonuses
+            .slice(0, 3)
+            .map((total) => `${total.stat} ${formatTotal(total)}`)
+            .join(" · ")}
+        >
+          {totalList(bonuses)}
+        </Fold>
+      )}
+      {maluses.length > 0 && (
+        <Fold
+          id="combo-maluses"
+          title={`Combo maluses · ${maluses.length}`}
+          folds={folds}
+          summary={maluses
+            .slice(0, 3)
+            .map((total) => `${total.stat} ${formatTotal(total)}`)
+            .join(" · ")}
+        >
+          {totalList(maluses)}
+        </Fold>
       )}
       {others.length > 0 && (
-        <ul className="flex flex-col gap-1.5 text-sm">
-          {others.map((other) => (
-            <li key={`${other.combo.id}:${other.text}`} className="flex gap-2">
-              <Sparkles
-                className={cn("mt-0.5 size-3.5 shrink-0", TONE_CLASS.effect)}
-              />
-              <span className="text-pretty">
-                <span className={TONE_CLASS.effect}>{other.text}</span>{" "}
-                <span className="text-xs text-muted-foreground">
-                  · {other.combo.name}
+        <Fold
+          id="combo-abilities"
+          title={`Combo abilities · ${others.length}`}
+          folds={folds}
+          summary="Lobs and triggers"
+        >
+          <ul className="flex flex-col gap-1.5 text-sm">
+            {others.map((other) => (
+              <li
+                key={`${other.combo.id}:${other.text}`}
+                className="flex gap-2"
+              >
+                <Sparkles
+                  className={cn("mt-0.5 size-3.5 shrink-0", TONE_CLASS.effect)}
+                />
+                <span className="text-pretty">
+                  <span className={TONE_CLASS.effect}>{other.text}</span>{" "}
+                  <span className="text-xs text-muted-foreground">
+                    · {other.combo.name}
+                  </span>
                 </span>
-              </span>
-            </li>
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
+      <Fold
+        id="active"
+        title={`Active combos · ${unique.length}`}
+        folds={folds}
+        summary={unique
+          .slice(0, 3)
+          .map((combo) => combo.name)
+          .join(" · ")}
+      >
+        <ul className="grid gap-2 @xl:grid-cols-2">
+          {active.map((entry) => (
+            <ComboRow
+              key={`${entry.combo.id}:${entry.slots.join()}`}
+              combo={entry.combo}
+              onHighlight={(on) => onHighlight(on ? entry.slots : null)}
+            />
           ))}
         </ul>
-      )}
-      <ul className="mt-1 grid gap-2 @xl:grid-cols-2">
-        {active.map((entry) => (
-          <ComboRow
-            key={`${entry.combo.id}:${entry.slots.join()}`}
-            combo={entry.combo}
-            onHighlight={(on) => onHighlight(on ? entry.slots : null)}
-          />
-        ))}
-      </ul>
-    </Fold>
+      </Fold>
+    </>
   )
 }
 
