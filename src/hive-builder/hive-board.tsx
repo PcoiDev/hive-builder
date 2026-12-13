@@ -256,6 +256,8 @@ export interface HiveBoardProps {
   beequipIssues: ReadonlySet<number>
   /** Slots pinned for the optimizer: a padlock on each. */
   pinned: ReadonlySet<number>
+  /** Slots a combo pointed at still needs: tinted red. */
+  missing: readonly number[] | null
   onSlotPointerDown: (event: React.PointerEvent, slot: number) => void
   onSlotContextMenu: (event: React.MouseEvent, slot: number) => void
   onSlotClick: (event: React.MouseEvent, slot: number) => void
@@ -273,6 +275,7 @@ function HiveBoard({
   armed,
   beequipIssues,
   pinned,
+  missing,
   onSlotPointerDown,
   onSlotContextMenu,
   onSlotClick,
@@ -433,6 +436,20 @@ function HiveBoard({
               strokeLinecap="round"
             />
           ))}
+        {missing?.map((slot) =>
+          slot < size ? (
+            <polygon
+              key={`miss${slot}`}
+              data-screenshot-skip
+              points={CELL_POINTS[slot]}
+              fill="#ef4444"
+              fillOpacity={0.45}
+              stroke="#f87171"
+              strokeWidth={2}
+              strokeLinejoin="round"
+            />
+          ) : null
+        )}
         {[...pinned].map((slot) =>
           slot < size ? <PinBadge key={`pin${slot}`} slot={slot} /> : null
         )}

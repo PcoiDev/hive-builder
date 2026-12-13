@@ -291,6 +291,9 @@ function Builder() {
   const [armed, setArmed] = React.useState<Armed | null>(null)
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null)
   const [highlight, setHighlight] = React.useState<number[] | null>(null)
+  // With a combo that's almost done pointed at: the slots it still needs,
+  // tinted red on the hive. Only shown along with `highlight`.
+  const [missing, setMissing] = React.useState<number[] | null>(null)
   const [leftTab, setLeftTab] = React.useState<"bees" | "combos" | "presets">(
     "bees"
   )
@@ -613,8 +616,10 @@ function Builder() {
           .flatMap((entry) => entry.slots)
       : []
     const close = combo && near.find((entry) => entry.combo.id === combo.id)
-    if (slots.length === 0 && close) slots.push(...close.slots)
+    const almost = slots.length === 0 && close
+    if (almost) slots.push(...close.slots)
     setHighlight(slots.length > 0 ? slots : null)
+    setMissing(almost ? close.missing.map((index) => close.slots[index]) : null)
   })
 
   const completeNear = useStable((entry: NearCombo) => {
@@ -1283,6 +1288,7 @@ function Builder() {
                 armed={armed !== null}
                 beequipIssues={beequipIssues}
                 pinned={pinned}
+                missing={highlight ? missing : null}
                 onSlotPointerDown={onSlotPointerDown}
                 onSlotContextMenu={onSlotContextMenu}
                 onSlotClick={onSlotClick}
