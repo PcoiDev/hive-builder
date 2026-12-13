@@ -98,9 +98,12 @@ const ComboCard = React.memo(function ComboCard({
 }: CardProps) {
   const gifted = wantsGifted(combo)
   return (
+    // shrink-0: a card not painted yet has no height of its own, so the
+    // list (a flex column) would squeeze it below its placeholder size, and
+    // the list's height, and its scrollbar, would jump while scrolling.
     <li
       data-combo-id={combo.id}
-      className="[contain-intrinsic-size:auto_5.5rem] [content-visibility:auto]"
+      className="shrink-0 [contain-intrinsic-size:auto_5.5rem] [content-visibility:auto]"
     >
       <button
         type="button"
